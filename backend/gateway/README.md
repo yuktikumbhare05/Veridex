@@ -1,15 +1,12 @@
+[← Back to Platform Overview](../../README.md)
+
 # Veridex Gateway
 
-[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.0.0-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%2B%20%7C%20pgvector-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![OpenAPI](https://img.shields.io/badge/OpenAPI-3.1.0-6BA539?logo=openapiinitiative&logoColor=white)](../../contracts/openapi.yaml)
-[![Vitest](https://img.shields.io/badge/Vitest-2.1.x-6E9F18?logo=vitest&logoColor=white)](./vitest.config.js)
-
-The **Veridex Gateway** (`veridex-gateway` v3.1.0) is the public-facing Node.js/Express API layer for the Veridex Temporal GraphRAG platform. It enforces SHA-256 API-key authentication, strict workspace and `access_scope` isolation, Zod request validation, rate limiting, and zero-buffering Server-Sent Events (SSE) orchestration while persisting operational state to PostgreSQL 16+ and proxying ingestion, query, and evaluation workloads to the internal FastAPI Worker (with an optional built-in mock fallback).
+Express API service (`veridex-gateway` v3.1.0, Node.js `>= 20.0.0`, ES modules) enforcing SHA-256 API-key authentication, workspace/`access_scope` isolation, Zod request validation, rate limiting, and zero-buffering SSE proxying over PostgreSQL 16+ and the internal FastAPI Worker (with optional mock fallback).
 
 ---
 
-## System Architecture
+## Request & SSE Flow
 
 ```mermaid
 sequenceDiagram
@@ -56,72 +53,56 @@ sequenceDiagram
 
 ---
 
-## Directory & Module Structure
+## Directory Structure
 
-`backend/gateway/` is structured as an ES module (`"type": "module"`) Express application and consumes shared specifications from the sibling `contracts/` directory and schema functions from `database/`.
+`backend/gateway/` is an ES module (`"type": "module"`) Express service:
 
 ```text
-veridex/
-├── contracts/                          # Shared API, SSE & constant contracts
-│   ├── constants.json                  # Loaded at runtime by signalTriage & retrieval services
-│   ├── openapi.yaml                    # Public Gateway API specification (OpenAPI 3.1.0)
-│   ├── internal-api.yaml               # Gateway -> Worker contract (5 /internal/* endpoints)
-│   ├── sse-events.schema.json          # Draft 2020-12 SSE event envelope schema
-│   └── graph-extraction.schema.json    # Graph extraction payload schema
-├── database/                           # PostgreSQL 16+ schema, functions & seed tooling
-│   ├── migrations/001..008_*.sql       # 14 tables, indexes, and 4 PL/pgSQL retrieval functions
-│   ├── scripts/
-│   │   ├── migrate.sh                  # Idempotent migration runner (no tracking table)
-│   │   └── reset_dev_db.sh             # Host-guarded local dev reset + seed script
-│   └── seeds/
-│       ├── sample_workspaces.sql       # Dev workspaces & precomputed SHA-256 api_keys
-│       ├── seed_runner.py              # Bulk corpus loader (5 chunks/batch throttle)
-│       └── sample_corpus/              # 27 engineering seed docs across 5 subdirectories
-└── backend/gateway/
-    ├── Dockerfile                      # Multi-stage node:20-alpine image (non-root user)
-    ├── package.json                    # Scripts, engines (>=20.0.0), dependencies
-    ├── vitest.config.js                # Vitest runner configuration (node environment)
-    ├── src/
-    │   ├── index.js                    # HTTP server bootstrap, 25s timeout, signal shutdown
-    │   ├── app.js                      # Express pipeline (helmet, CORS, logger, 11 MB JSON, routers)
-    │   ├── config/
-    │   │   ├── env.js                  # Zod-validated frozen environment config (14 vars)
-    │   │   └── db.js                   # pg.Pool (max=5, 2500ms statement_timeout, SSL toggle)
-    │   ├── middleware/
-    │   │   ├── auth.js                 # SHA-256 X-API-Key/Bearer auth, RBAC, scope guards
-    │   │   ├── corsConfig.js           # Strict origin allowlist & exposed SSE/trace headers
-    │   │   ├── rateLimit.js            # Separate ingest (30/min) & query (60/min) limiters
-    │   │   ├── uploadValidator.js      # Multer memory upload (.md/.txt/.json/.pdf, 10 MB cap)
-    │   │   ├── validateSchema.js       # Zod middleware for body, query, and params
-    │   │   ├── requestLogger.js        # Structured JSON logs with X-Request-ID & secret scrubbing
-    │   │   └── errorHandler.js         # PG/Zod/Multer normalization & failure-to-trace logging
-    │   ├── routes/                     # 12 domain routers + index.js mount hub
-    │   │   ├── index.js                # Mounts all /api/v1/* routes and exports mcpRoutes
-    │   │   ├── health.routes.js
-    │   │   ├── workspaces.routes.js
-    │   │   ├── ingest.routes.js
-    │   │   ├── documents.routes.js
-    │   │   ├── query.routes.js
-    │   │   ├── traces.routes.js
-    │   │   ├── eval.routes.js
-    │   │   ├── evidence.routes.js
-    │   │   ├── graph.routes.js
-    │   │   ├── cases.routes.js
-    │   │   ├── stats.routes.js
-    │   │   └── mcp.routes.js           # Mounted at root POST /mcp (JSON-RPC 2.0)
-    │   ├── controllers/                # 11 route controllers (MCP handled directly in mcp.routes.js)
-    │   ├── validators/                 # Zod schemas: ingest, query, graph, cases
-    │   └── services/
-    │       ├── signalTriage.service.js # Noise filtering & [repeated Nx] log collapse
-    │       ├── documents.service.js    # Idempotent ingest, versioning, soft-delete, DLQ retry
-    │       ├── retrieval.service.js    # Parameterized wrappers over 008_retrieval_functions.sql
-    │       ├── cases.service.js        # Case CRUD, evidence pins, Markdown RCA export
-    │       ├── sseBroadcaster.js       # Typed SSE framing, header lock, disconnect handling
-    │       └── workerClient.js         # 5 internal Worker calls + AbortController + mock mode
-    └── tests/
-        ├── unit/                       # signalTriage, authAndScope, validators
-        ├── integration/                # ingestAndDocs, queryAndSse
-        └── redline/                    # test_02_zombie_chunks, test_04_cyclic_timeout (live PG)
+backend/gateway/
+├── Dockerfile                      # Multi-stage node:20-alpine image (non-root user)
+├── package.json                    # Scripts, engines (>=20.0.0), dependencies
+├── vitest.config.js                # Vitest runner configuration (node environment)
+├── src/
+│   ├── index.js                    # HTTP server bootstrap, 25s timeout, signal shutdown
+│   ├── app.js                      # Express pipeline (helmet, CORS, logger, 11 MB JSON, routers)
+│   ├── config/
+│   │   ├── env.js                  # Zod-validated frozen environment config (14 vars)
+│   │   └── db.js                   # pg.Pool (max=5, 2500ms statement_timeout, SSL toggle)
+│   ├── middleware/
+│   │   ├── auth.js                 # SHA-256 X-API-Key/Bearer auth, RBAC, scope guards
+│   │   ├── corsConfig.js           # Strict origin allowlist & exposed SSE/trace headers
+│   │   ├── rateLimit.js            # Separate ingest (30/min) & query (60/min) limiters
+│   │   ├── uploadValidator.js      # Multer memory upload (.md/.txt/.json/.pdf, 10 MB cap)
+│   │   ├── validateSchema.js       # Zod middleware for body, query, and params
+│   │   ├── requestLogger.js        # Structured JSON logs with X-Request-ID & secret scrubbing
+│   │   └── errorHandler.js         # PG/Zod/Multer normalization & failure-to-trace logging
+│   ├── routes/                     # 12 domain routers + index.js mount hub
+│   │   ├── index.js                # Mounts all /api/v1/* routes and exports mcpRoutes
+│   │   ├── health.routes.js
+│   │   ├── workspaces.routes.js
+│   │   ├── ingest.routes.js
+│   │   ├── documents.routes.js
+│   │   ├── query.routes.js
+│   │   ├── traces.routes.js
+│   │   ├── eval.routes.js
+│   │   ├── evidence.routes.js
+│   │   ├── graph.routes.js
+│   │   ├── cases.routes.js
+│   │   ├── stats.routes.js
+│   │   └── mcp.routes.js           # Mounted at root POST /mcp (JSON-RPC 2.0)
+│   ├── controllers/                # 11 route controllers (MCP handled directly in mcp.routes.js)
+│   ├── validators/                 # Zod schemas: ingest, query, graph, cases
+│   └── services/
+│       ├── signalTriage.service.js # Noise filtering & [repeated Nx] log collapse
+│       ├── documents.service.js    # Idempotent ingest, versioning, soft-delete, DLQ retry
+│       ├── retrieval.service.js    # Parameterized wrappers over 008_retrieval_functions.sql
+│       ├── cases.service.js        # Case CRUD, evidence pins, Markdown RCA export
+│       ├── sseBroadcaster.js       # Typed SSE framing, header lock, disconnect handling
+│       └── workerClient.js         # 5 internal Worker calls + AbortController + mock mode
+└── tests/
+    ├── unit/                       # signalTriage, authAndScope, validators
+    ├── integration/                # ingestAndDocs, queryAndSse
+    └── redline/                    # test_02_zombie_chunks, test_04_cyclic_timeout (live PG)
 ```
 
 > **Runtime Contract Path Note:** `src/services/retrieval.service.js` and `src/services/signalTriage.service.js` read `contracts/constants.json` via `resolve(__dirname, '../../../../contracts/constants.json')`. Keep `contracts/constants.json` present at that relative location when running or deploying the service.
