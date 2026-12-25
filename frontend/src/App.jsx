@@ -1,0 +1,361 @@
+import { lazy, Suspense, useMemo, useState } from 'react';
+import './App.css';
+import IngestionScreen from './screens/IngestionScreen.jsx';
+import QueryWorkspaceScreen from './screens/QueryWorkspaceScreen.jsx';
+const EvaluationScreen = lazy(() => import('./screens/EvaluationScreen.jsx'));
+const SettingsScreen = lazy(() => import('./screens/SettingsScreen.jsx'));
+const TraceInspectorScreen = lazy(() => import('./screens/TraceInspectorScreen.jsx'));
+const WorkspaceAdminScreen = lazy(() => import('./screens/WorkspaceAdminScreen.jsx'));
+const AuthenticationScreen = lazy(() => import('./screens/AuthenticationScreen.jsx'));
+
+const navigation = [
+  { label: 'Dashboard', icon: 'grid' },
+  { label: 'Knowledge Ingestion', icon: 'database', badge: '24' },
+  { label: 'Query Workspace', icon: 'search' },
+  { label: 'Trace Inspector', icon: 'nodes' },
+  { label: 'Evaluations', icon: 'chart' },
+  { label: 'Workspace Admin', icon: 'users' },
+];
+
+const queryActivity = [
+  { title: 'What caused the Redis timeout in payments?', user: 'Yukti K.', time: '2 min ago', trace: 'tr_7f92a', status: 'Verified', duration: '2.14s' },
+  { title: 'Which RFC superseded the v1 rate limit?', user: 'Marcus L.', time: '18 min ago', trace: 'tr_2d610', status: 'Conflict found', duration: '3.08s' },
+  { title: 'AuthService default port', user: 'Amara O.', time: '46 min ago', trace: 'tr_765b4', status: 'Verified', duration: '0.42s' },
+  { title: 'How do we rotate staging credentials?', user: 'Yukti K.', time: '1 hr ago', trace: 'tr_9a30c', status: 'In review', duration: '1.76s' },
+];
+
+const initialIngestionJobs = [
+  { id: 'job-1', name: 'incident-redis-timeout.md', file: 'Markdown · 4 chunks', stage: 'Chunking', progress: 72, status: 'Processing' },
+  { id: 'job-2', name: 'api-gateway-changelog.json', file: 'Webhook · 12 chunks', stage: 'Embedding', progress: 38, status: 'Processing' },
+  { id: 'job-3', name: 'on-call-notes-dec-24.txt', file: 'Plain text · 8 chunks', stage: 'Validation', progress: 0, status: 'Failed' },
+];
+
+const initialDeadLetterJobs = [
+  { id: 'dlq-1', name: 'sync-confluence-space', detail: 'Rate limit exceeded · 3 attempts', time: '12 min ago' },
+  { id: 'dlq-2', name: 'rebuild-knowledge-index', detail: 'Worker timeout · 5 attempts', time: '38 min ago' },
+];
+
+const icons = {
+  grid: <><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" /></>,
+  database: <><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5" /><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></>,
+  search: <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5" /></>,
+  nodes: <><circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="7" r="2.5" /><circle cx="12" cy="18" r="2.5" /><path d="m8.3 7 7.2-.2M7.5 8.2l3.4 7.4m5.7-6.4-3.3 6.5" /></>,
+  users: <><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="10" cy="7" r="4" /><path d="M20 21v-2a4 4 0 0 0-3-3.87m-1-11.13a4 4 0 0 1 0 7.75" /></>,
+  chart: <><path d="M4 19V5m0 14h17" /><path d="m7 15 4-4 3 2 6-7" /><path d="M17 6h3v3" /></>,
+  settings: <><circle cx="12" cy="12" r="3" /><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.6a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.6-1.4-2.4L7.1 15a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.6a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.6 1.4 2.4-1.4 1.1a8 8 0 0 1-.1 2Z" transform="translate(-1 -1)" /></>,
+  bell: <><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
+  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  file: <><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10Z" /><path d="M13 3v7h7M8 15h8m-8 3h6" /></>,
+  spark: <><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3Z" /><path d="m19 16 .8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z" /></>,
+  arrow: <><path d="M5 12h14m-6-6 6 6-6 6" /></>,
+  dots: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
+};
+
+function Icon({ name, size = 18, className = '' }) {
+  return (
+    <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {icons[name]}
+    </svg>
+  );
+}
+
+function App() {
+  const [activePage, setActivePage] = useState('Sign in');
+  const [search, setSearch] = useState('');
+  const [activeTheme, setActiveTheme] = useState('Dark');
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [ingestionJobs, setIngestionJobs] = useState(initialIngestionJobs);
+  const [deadLetterJobs, setDeadLetterJobs] = useState(initialDeadLetterJobs);
+  const [workspaceSettings, setWorkspaceSettings] = useState(null);
+  const [selectedQuery, setSelectedQuery] = useState(null);
+  const [retryMessage, setRetryMessage] = useState('');
+  const workspaceName = workspaceSettings?.workspaceName || 'Platform team';
+  const filteredQueries = useMemo(
+    () => queryActivity.filter((item) => item.title.toLowerCase().includes(search.toLowerCase()) || item.user.toLowerCase().includes(search.toLowerCase())),
+    [search],
+  );
+
+  const retryIngestionJob = (jobId) => {
+    setIngestionJobs((jobs) => jobs.map((job) => (
+      job.id === jobId ? { ...job, progress: 0, status: 'Queued', stage: 'Waiting' } : job
+    )));
+    setRetryMessage('Ingestion retry queued.');
+  };
+
+  const retryDeadLetterJob = (job) => {
+    setDeadLetterJobs((jobs) => jobs.filter((item) => item.id !== job.id));
+    setRetryMessage(`${job.name} retry queued.`);
+  };
+
+  if (activePage === 'Sign in') {
+    return (
+      <Suspense fallback={<div className="auth-loading">Loading Veridex...</div>}>
+        <AuthenticationScreen Icon={Icon} theme={activeTheme} onAuthenticated={() => { setActivePage('Dashboard'); setShowProfileMenu(false); }} />
+      </Suspense>
+    );
+  }
+
+  return (
+    <div className="app-shell" data-theme={activeTheme}>
+      <aside className="sidebar">
+        <a className="brand" href="#dashboard" onClick={() => setActivePage('Dashboard')} aria-label="Veridex dashboard">
+          <span className="brand-mark"><Icon name="grid" size={19} /></span>
+          <span>veridex<span className="brand-period">.</span></span>
+        </a>
+
+        <button className="workspace-switcher" type="button">
+          <span className="workspace-avatar">P</span>
+          <span className="workspace-copy"><strong>{workspaceName}</strong><small>prod-core</small></span>
+          <span className="chevron">⌄</span>
+        </button>
+
+        <p className="nav-label">Workspace</p>
+        <nav className="primary-nav" aria-label="Main navigation">
+          {navigation.map((item) => (
+            <button
+              className={`nav-item${activePage === item.label ? ' is-active' : ''}`}
+              key={item.label}
+              type="button"
+              onClick={() => setActivePage(item.label)}
+              aria-current={activePage === item.label ? 'page' : undefined}
+            >
+              <Icon name={item.icon} />
+              <span>{item.label}</span>
+              {item.badge && <span className="nav-badge">{item.badge}</span>}
+            </button>
+          ))}
+        </nav>
+
+        <div className="sidebar-bottom">
+          <div className="knowledge-progress">
+            <div className="progress-heading"><span>Knowledge base</span><strong>24%</strong></div>
+            <div className="progress-track"><span /></div>
+            <small>24 of 100 documents indexed</small>
+          </div>
+          <button className={`nav-item settings-link${activePage === 'Settings' ? ' is-active' : ''}`} type="button" onClick={() => setActivePage('Settings')} aria-current={activePage === 'Settings' ? 'page' : undefined}>
+            <Icon name="settings" /><span>Settings</span>
+          </button>
+          <div className="profile">
+            <div className="profile-avatar">YK</div>
+            <div className="profile-copy"><strong>Yukti K.</strong><small>Workspace admin</small></div>
+          </div>
+        </div>
+      </aside>
+
+      <main className="main-area">
+        <header className="topbar">
+          <div className="breadcrumbs"><span>{workspaceName}</span><span className="crumb-divider">/</span><strong>{activePage}</strong></div>
+          <div className="topbar-actions">
+            <label className="global-search">
+              <Icon name="search" size={17} />
+              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search anything..." aria-label="Search Veridex workspace" />
+              <kbd>⌘ K</kbd>
+            </label>
+            <label className="project-select-wrap">
+              <span className="sr-only">Current project</span>
+              <select className="project-select" defaultValue="prod-core" aria-label="Current project">
+                <option value="prod-core">prod-core</option>
+                <option value="staging">staging</option>
+                <option value="platform">platform</option>
+              </select>
+            </label>
+            <div className="system-status-chip"><i className="status-dot green" /> <span>Operational</span></div>
+            <div className="notification-wrap">
+              <button className="icon-button notification-button" type="button" aria-label="Notifications" aria-expanded={showNotifications} aria-controls="notification-popover" onClick={() => { setShowNotifications((visible) => !visible); setShowProfileMenu(false); }}>
+                <Icon name="bell" size={19} /><span className="notification-dot" />
+              </button>
+              {showNotifications && (
+                <div className="notification-popover" id="notification-popover" role="region" aria-label="Notifications">
+                  <div className="popover-title"><strong>Notifications</strong><span>2 new</span></div>
+                  <p><i className="status-dot green" /> Knowledge sync completed <small>4 min ago</small></p>
+                  <p><i className="status-dot violet" /> Evaluation run is ready <small>18 min ago</small></p>
+                </div>
+              )}
+            </div>
+            <div className="topbar-profile-menu">
+              <button className="user-avatar" type="button" aria-label="User profile" aria-expanded={showProfileMenu} onClick={() => { setShowProfileMenu((visible) => !visible); setShowNotifications(false); }}>YK</button>
+              {showProfileMenu && (
+                <div className="profile-menu-popover">
+                  <strong>Account</strong>
+                  <button type="button" onClick={() => { setActivePage('Settings'); setShowProfileMenu(false); }}>Workspace settings</button>
+                  <button type="button" onClick={() => { setActivePage('Sign in'); setShowProfileMenu(false); }}>Sign out</button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <div className="page-content" key={activePage}>
+          {activePage === 'Knowledge Ingestion' ? (
+            <IngestionScreen Icon={Icon} search={search} />
+          ) : activePage === 'Query Workspace' ? (
+            <QueryWorkspaceScreen Icon={Icon} search={search} />
+          ) : activePage === 'Evaluations' ? (
+            <Suspense fallback={<div className="panel trace-loading">Loading evaluations...</div>}>
+              <EvaluationScreen Icon={Icon} />
+            </Suspense>
+          ) : activePage === 'Trace Inspector' ? (
+            <Suspense fallback={<div className="panel trace-loading">Loading trace inspector...</div>}>
+              <TraceInspectorScreen Icon={Icon} />
+            </Suspense>
+          ) : activePage === 'Settings' ? (
+            <Suspense fallback={<div className="panel trace-loading">Loading settings...</div>}>
+              <SettingsScreen
+                Icon={Icon}
+                savedSettings={workspaceSettings}
+                onSave={setWorkspaceSettings}
+                onThemeChange={(theme) => {
+                  setActiveTheme(theme);
+                  setWorkspaceSettings((current) => ({ ...current, theme }));
+                }}
+              />
+            </Suspense>
+          ) : activePage === 'Workspace Admin' ? (
+            <Suspense fallback={<div className="panel trace-loading">Loading workspace admin...</div>}>
+              <WorkspaceAdminScreen
+                Icon={Icon}
+                workspaceName={workspaceName}
+                workspaceDescription={workspaceSettings?.workspaceDescription}
+                onWorkspaceProfileSave={(profile) => setWorkspaceSettings((current) => ({ ...current, ...profile }))}
+              />
+            </Suspense>
+          ) : (
+            <>
+          <section className="page-heading">
+            <div>
+              <div className="eyebrow"><span /> Workspace overview</div>
+              <h1>Good morning, Yukti</h1>
+              <p>{workspaceName} <span className="heading-separator">·</span> prod-core <span className="heading-separator">—</span> your Veridex system at a glance.</p>
+            </div>
+            <div className="quick-actions">
+              <button className="quick-action secondary-action" type="button" onClick={() => setActivePage('Query Workspace')}><Icon name="search" size={15} /> New Query</button>
+              <button className="quick-action primary-action" type="button" onClick={() => setActivePage('Knowledge Ingestion')}><Icon name="file" size={15} /> Upload Documents</button>
+            </div>
+          </section>
+          {retryMessage && <div className="inline-feedback retry-feedback" role="status">{retryMessage}<button type="button" onClick={() => setRetryMessage('')} aria-label="Dismiss message">×</button></div>}
+
+          <section className="metrics-grid" aria-label="Workspace metrics">
+            <MetricCard icon="file" label="Total Documents" value="1,284" note="indexed in knowledge base" tone="violet" />
+            <MetricCard icon="search" label="Total Queries" value="8,492" note="processed this month" tone="blue" />
+            <MetricCard icon="clock" label="Active Jobs" value={ingestionJobs.filter((job) => job.status === 'Processing').length} note="running in ingestion" tone="cyan" />
+            <MetricCard icon="bell" label="Failed Jobs" value={ingestionJobs.filter((job) => job.status === 'Failed').length + deadLetterJobs.length} note="require attention" tone="amber" />
+            <MetricCard icon="database" label="Knowledge Sources" value="24" note="connected or uploaded" tone="green" />
+            <MetricCard icon="chart" label="Cost Savings" value="$2,480" note="estimated this month" tone="violet" />
+          </section>
+
+          <section className="dashboard-grid">
+            <div className="panel investigations-panel">
+              <div className="panel-heading">
+                <div><h2>Recent query activity</h2><p>Latest questions from across your workspace</p></div>
+                <button className="text-link" type="button" onClick={() => setActivePage('Query Workspace')}>All queries <Icon name="arrow" size={15} /></button>
+              </div>
+              <div className="table-scroll">
+                <table>
+                  <thead><tr><th>Query name</th><th>User</th><th>Timestamp</th><th>Status</th><th>Duration</th><th aria-label="Actions" /></tr></thead>
+                  <tbody>
+                    {filteredQueries.map((item) => (
+                      <tr key={item.trace}>
+                        <td><span className="query-title">{item.title}<small>{item.trace}</small></span></td>
+                        <td>{item.user}</td>
+                        <td>{item.time}</td>
+                        <td><span className={`table-status ${item.status === 'Conflict found' ? 'warning' : item.status === 'In review' ? 'pending' : ''}`}><i className="status-dot" />{item.status}</span></td>
+                        <td className="latency-cell">{item.duration}</td>
+                        <td><button className="detail-button" type="button" onClick={() => setSelectedQuery(item)}>View</button></td>
+                      </tr>
+                    ))}
+                    {filteredQueries.length === 0 && <tr><td className="empty-state" colSpan="6">No queries match “{search}”.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="panel health-panel">
+              <div className="panel-heading health-heading"><div><h2>System health</h2><p>Live service status</p></div><span className="health-pulse" /></div>
+              <div className="health-summary"><div className="health-orbit"><span>⌁</span></div><div><strong>All systems operational</strong><small>Last checked just now</small></div></div>
+              <HealthService icon="spark" name="LLM provider" detail="Gemini 2.5 Flash" status="Operational" />
+              <HealthService icon="nodes" name="API" detail="v1 · 42ms latency" status="Operational" />
+              <HealthService icon="chart" name="Workers" detail="3 active workers" status="Operational" />
+              <HealthService icon="database" name="Database" detail="PostgreSQL · Connected" status="Operational" />
+            </div>
+          </section>
+
+          <section className="lower-grid">
+            <div className="panel ingestion-panel">
+              <div className="panel-heading">
+                <div><h2>Ingestion job queue <span className="count-pill">{ingestionJobs.length}</span></h2><p>Current processing stage and progress</p></div>
+                <button className="text-link" type="button" onClick={() => setActivePage('Knowledge Ingestion')}>View all <Icon name="arrow" size={15} /></button>
+              </div>
+              <div className="job-list">{ingestionJobs.map((job) => <IngestionJob key={job.id} job={job} onRetry={retryIngestionJob} canRetry />)}</div>
+            </div>
+
+            <div className="panel dlq-panel">
+              <div className="panel-heading"><div><h2>Dead Letter Queue <span className="count-pill alert-count">{deadLetterJobs.length}</span></h2><p>Failed background jobs needing attention</p></div><span className="dlq-indicator"><i className="status-dot warning-dot" /> Action needed</span></div>
+              {deadLetterJobs.length ? (
+                <div className="dlq-list">
+                  {deadLetterJobs.map((job) => (
+                    <div className="dlq-item" key={job.id}>
+                      <span className="dlq-failure-icon">!</span>
+                      <span className="dlq-copy"><strong>{job.name}</strong><small>{job.detail}</small><small>{job.time}</small></span>
+                      <button className="retry-button" type="button" onClick={() => retryDeadLetterJob(job)}>Retry</button>
+                    </div>
+                  ))}
+                </div>
+              ) : <div className="dlq-empty"><span className="status-dot green" /> No failed background jobs</div>}
+              <p className="retry-permission">Retries are available to workspace admins.</p>
+            </div>
+          </section>
+          <footer className="page-footer"><span>Veridex · Knowledge &amp; Engineering Investigation Workbench</span><span><i className="status-dot green" /> All systems operational</span></footer>
+            </>
+          )}
+        </div>
+      </main>
+      {selectedQuery && (
+        <div className="modal-backdrop" onClick={() => setSelectedQuery(null)}>
+          <section className="query-modal panel" role="dialog" aria-modal="true" aria-labelledby="query-detail-title" onClick={(event) => event.stopPropagation()}>
+            <button className="modal-close" type="button" onClick={() => setSelectedQuery(null)} aria-label="Close query details">×</button>
+            <div className="eyebrow"><span /> Query details</div>
+            <h2 id="query-detail-title">{selectedQuery.title}</h2>
+            <dl><div><dt>Submitted by</dt><dd>{selectedQuery.user}</dd></div><div><dt>Timestamp</dt><dd>{selectedQuery.time}</dd></div><div><dt>Status</dt><dd>{selectedQuery.status}</dd></div><div><dt>Processing duration</dt><dd>{selectedQuery.duration}</dd></div><div><dt>Trace ID</dt><dd>{selectedQuery.trace}</dd></div></dl>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MetricCard({ icon, label, value, note, tone }) {
+  return (
+    <article className="panel metric-card">
+      <div className="metric-top"><span className={`metric-icon ${tone}`}><Icon name={icon} size={17} /></span><span className="metric-label">{label}</span></div>
+      <div className="metric-value-row"><strong>{value}</strong></div>
+      <div className="metric-bottom"><span>{note}</span></div>
+    </article>
+  );
+}
+
+function HealthService({ icon, name, detail, status }) {
+  return (
+    <div className="health-service">
+      <span className="service-icon blue-bg"><Icon name={icon} size={15} /></span>
+      <span className="service-copy"><strong>{name}</strong><small>{detail}</small></span>
+      <span className="service-state"><i className="status-dot green" />{status}</span>
+    </div>
+  );
+}
+
+function IngestionJob({ job, onRetry, canRetry }) {
+  const isFailed = job.status === 'Failed';
+  return (
+    <div className={`job-row${isFailed ? ' job-failed' : ''}`}>
+      <span className="queue-file-icon"><Icon name="file" size={16} /></span>
+      <span className="job-copy"><strong>{job.name}</strong><small>{job.file}</small></span>
+      <span className="job-stage"><small>Stage</small><strong>{job.stage}</strong></span>
+      <span className="job-progress"><span className="progress-track"><i style={{ width: `${job.progress}%` }} /></span><small>{job.progress}%</small></span>
+      <span className={`job-status ${isFailed ? 'failed' : job.status === 'Queued' ? 'queued' : ''}`}><i className="status-dot" />{job.status}</span>
+      {isFailed && canRetry && <button className="retry-button" type="button" onClick={() => onRetry(job.id)}>Retry</button>}
+    </div>
+  );
+}
+
+export default App;
