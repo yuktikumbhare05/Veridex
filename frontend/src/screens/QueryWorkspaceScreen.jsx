@@ -14,23 +14,97 @@ const initialHistory = [
   { id: 'history-3', prompt: 'How do we rotate staging credentials?', time: '1 hr ago', status: 'Complete', answer: '' },
 ];
 
-const sources = ['Internal docs', 'Incident reports', 'GitHub repositories', 'Runbooks'];
+const TIER_OPTIONS = [
+  { value: '', label: 'Auto (router decides)' },
+  { value: 'TIER_0_DIRECT', label: 'Tier 0 · Direct' },
+  { value: 'TIER_1_RERANKED', label: 'Tier 1 · Reranked' },
+  { value: 'TIER_2_AGENTIC', label: 'Tier 2 · Agentic' },
+];
+
+const DONE_STATUS_LABELS = {
+  completed: 'Complete',
+  insufficient_evidence: 'Insufficient evidence',
+  partial_result: 'Partial result',
+  timeout: 'Timeout',
+  budget_exceeded: 'Budget exceeded',
+};
+
+const PHASE_LABELS = {
+  routing: 'Routing query',
+  retrieving: 'Retrieving evidence',
+  graph_hop: 'Traversing graph',
+  verifying: 'Verifying citations',
+};
+
+function normalizeCitation(data) {
+  if (!data || !data.id) return null;
+  const type = data.type === 'edge' ? 'edge' : 'chunk';
+  const sourceLabel = type === 'edge'
+    ? (data.source_entity && data.target_entity
+      ? `${data.source_entity} -> ${data.target_entity}`
+      : data.relation_type || data.source_uri || 'Graph edge')
+    : (data.title || data.source_uri || 'Source document');
+  const locatorParts = [];
+  if (type === 'chunk' && typeof data.chunk_index === 'number') {
+    locatorParts.push(`chunk #${data.chunk_index}`);
+  }
+  if (type === 'edge' && data.relation_type) {
+    locatorParts.push(data.relation_type);
+  }
+  if (data.temporal_confidence) {
+    locatorParts.push(`${data.temporal_confidence} temporal confidence`);
+  }
+  const claim = type === 'edge'
+    ? (data.relation_type
+      ? `${data.source_entity || 'Entity'} ${data.relation_type} ${data.target_entity || 'Entity'}`
+      : sourceLabel)
+    : (data.title || data.source_uri || `Chunk ${data.id}`);
+
+  return {
+    id: String(data.id),
+    type,
+    verified: Boolean(data.verified),
+    document_id: data.document_id || '',
+    source_uri: data.source_uri || '',
+    title: data.title || '',
+    chunk_index: typeof data.chunk_index === 'number' ? data.chunk_index : undefined,
+    relation_type: data.relation_type || '',
+    source_entity: data.source_entity || '',
+    target_entity: data.target_entity || '',
+    temporal_confidence: data.temporal_confidence || '',
+    claim,
+    source: sourceLabel,
+    locator: locatorParts.join(' · '),
+    excerpt: data.snippet || '',
+  };
+}
+
+function buildQueryPayload({ prompt, workspaceId, caseId, asOf, tierOverride }) {
+  const payload = { query: prompt };
+  if (workspaceId && workspaceId.trim()) payload.workspace_id = workspaceId.trim();
+  if (caseId && caseId.trim()) payload.case_id = caseId.trim();
+  if (asOf && asOf.trim()) {
+    const parsed = new Date(asOf);
+    if (!Number.isNaN(parsed.getTime())) {
+      payload.as_of = parsed.toISOString();
+    }
+  }
+  if (tierOverride === 'TIER_0_DIRECT' || tierOverride === 'TIER_1_RERANKED' || tierOverride === 'TIER_2_AGENTIC') {
+    payload.tier_override = tierOverride;
+  }
+  return payload;
+}
 
 function QueryWorkspaceScreen({ Icon, search }) {
   const [query, setQuery] = useState('');
   const [history, setHistory] = useState(initialHistory);
   const [asOf, setAsOf] = useState('');
-  const [retrievalTier, setRetrievalTier] = useState('hybrid');
-  const [searchFilter, setSearchFilter] = useState('hybrid');
-  const [numResults, setNumResults] = useState('10');
-  const [documentFilter, setDocumentFilter] = useState('');
-  const [sourceFilters, setSourceFilters] = useState(sources);
+  const [tierOverride, setTierOverride] = useState('');
   const [answer, setAnswer] = useState('');
-  const [explanation, setExplanation] = useState('');
-  const [findings, setFindings] = useState([]);
   const [citations, setCitations] = useState([]);
-  const [confidence, setConfidence] = useState(null);
-  const [affectedServices, setAffectedServices] = useState([]);
+  const [warnings, setWarnings] = useState([]);
+  const [statusMessage, setStatusMessage] = useState('');
+  const [traceMeta, setTraceMeta] = useState(null);
   const [streamStatus, setStreamStatus] = useState('Idle');
   const [streamError, setStreamError] = useState('');
   const [selectedCitation, setSelectedCitation] = useState(null);
@@ -65,11 +139,10 @@ function QueryWorkspaceScreen({ Icon, search }) {
     answerRef.current = '';
     setQuery('');
     setAnswer('');
-    setExplanation('');
-    setFindings([]);
     setCitations([]);
-    setConfidence(null);
-    setAffectedServices([]);
+    setWarnings([]);
+    setStatusMessage('');
+    setTraceMeta(null);
     setStreamError('');
     setStreamStatus('Idle');
   };
@@ -77,66 +150,60 @@ function QueryWorkspaceScreen({ Icon, search }) {
   const receiveEvent = (event, state) => {
     const { data } = event;
     switch (event.event) {
-      case 'answer_delta': {
-        if (typeof data?.text !== 'string') throw new Error('The answer_delta event is missing its text.');
-        answerRef.current += data.text;
-        setAnswer(answerRef.current);
+      case 'status': {
+        const phaseLabel = PHASE_LABELS[data?.phase] || data?.phase || 'Working';
+        const message = typeof data?.message === 'string' && data.message ? data.message : phaseLabel;
+        const stepLabel = typeof data?.step === 'number' ? ` (step ${data.step})` : '';
+        setStatusMessage(`${message}${stepLabel}`);
         break;
       }
-      case 'explanation': {
-        if (typeof data?.text !== 'string') throw new Error('The explanation event is missing its text.');
-        state.explanation = data.text;
-        setExplanation(data.text);
-        break;
-      }
-      case 'finding': {
-        if (typeof data?.text !== 'string') throw new Error('The finding event is missing its text.');
-        if (data.citation_ids !== undefined && (!Array.isArray(data.citation_ids) || data.citation_ids.some((id) => typeof id !== 'string'))) {
-          throw new Error('The finding event contains invalid citation IDs.');
+      case 'token': {
+        if (typeof data?.delta === 'string') {
+          answerRef.current += data.delta;
+          setAnswer(answerRef.current);
         }
-        const finding = { id: `${Date.now()}-${state.findings.length}`, text: data.text, citationIds: data.citation_ids || [] };
-        state.findings = [...state.findings, finding];
-        setFindings(state.findings);
         break;
       }
       case 'citation': {
-        if (!data?.id || !data.claim || !data.source || !data.excerpt) {
-          throw new Error('A citation event is missing required claim or evidence details.');
-        }
-        const citation = {
-          id: String(data.id),
-          claim: String(data.claim),
-          source: String(data.source),
-          locator: data.locator ? String(data.locator) : '',
-          excerpt: String(data.excerpt),
-        };
+        const citation = normalizeCitation(data);
+        if (!citation) break;
         state.citations = [...state.citations.filter((item) => item.id !== citation.id), citation];
         setCitations(state.citations);
         break;
       }
-      case 'confidence': {
-        const score = Number(data?.score);
-        if (!Number.isFinite(score) || score < 0 || score > 1) throw new Error('The confidence event contains an invalid score.');
-        const result = { score, label: typeof data.label === 'string' ? data.label : `${Math.round(score * 100)}%` };
-        state.confidence = result;
-        setConfidence(result);
+      case 'warning': {
+        const warning = {
+          code: typeof data?.code === 'string' ? data.code : 'WARNING',
+          message: typeof data?.message === 'string' ? data.message : 'Stream emitted a warning.',
+          details: data?.details || null,
+        };
+        state.warnings = [...state.warnings, warning];
+        setWarnings(state.warnings);
         break;
       }
-      case 'blast_radius': {
-        if (!Array.isArray(data?.services) || data.services.some((service) => typeof service !== 'string')) {
-          throw new Error('The blast_radius event must include a services list.');
+      case 'done': {
+        const doneStatus = DONE_STATUS_LABELS[data?.status] || 'Complete';
+        state.doneStatus = doneStatus;
+        if (typeof data?.answer === 'string' && data.answer && !answerRef.current) {
+          answerRef.current = data.answer;
+          setAnswer(data.answer);
         }
-        state.affectedServices = data.services;
-        setAffectedServices(data.services);
+        const meta = {
+          status: data?.status || 'completed',
+          trace_id: data?.trace_id || '',
+          latency_ms: typeof data?.latency_ms === 'number' ? data.latency_ms : null,
+          tier: data?.tier || null,
+          citations_valid: typeof data?.citations_valid === 'boolean' ? data.citations_valid : null,
+        };
+        state.traceMeta = meta;
+        setTraceMeta(meta);
+        setStatusMessage('');
+        setStreamStatus(doneStatus);
         break;
       }
-      case 'done':
-        setStreamStatus('Complete');
-        break;
-      case 'error':
-        throw new Error(data?.message || 'The query service reported an error.');
       default:
-        throw new Error(`Unsupported query stream event: ${event.event}.`);
+        // Ignore unknown SSE event types gracefully per contract forward-compatibility.
+        break;
     }
   };
 
@@ -148,16 +215,15 @@ function QueryWorkspaceScreen({ Icon, search }) {
     controllerRef.current?.abort();
     const controller = new AbortController();
     const queryId = `query-${Date.now()}`;
-    const streamState = { explanation: '', findings: [], citations: [], confidence: null, affectedServices: [] };
+    const streamState = { citations: [], warnings: [], traceMeta: null, doneStatus: '' };
     controllerRef.current = controller;
     activeQueryIdRef.current = queryId;
     answerRef.current = '';
     setAnswer('');
-    setExplanation('');
-    setFindings([]);
     setCitations([]);
-    setConfidence(null);
-    setAffectedServices([]);
+    setWarnings([]);
+    setStatusMessage('Connecting');
+    setTraceMeta(null);
     setStreamError('');
     setStreamStatus('Connecting');
     setHistory((items) => [{ id: queryId, prompt, time: 'Just now', status: 'Streaming', answer: '' }, ...items]);
@@ -166,31 +232,32 @@ function QueryWorkspaceScreen({ Icon, search }) {
       updateHistory(queryId, {
         status,
         answer: answerRef.current,
-        explanation: streamState.explanation,
-        findings: streamState.findings,
         citations: streamState.citations,
-        confidence: streamState.confidence,
+        warnings: streamState.warnings,
+        traceMeta: streamState.traceMeta,
       });
     };
 
     try {
-      await streamQuery({
-        query: prompt,
-        as_of: asOf || null,
-        retrieval_tier: retrievalTier,
-        search_filter: searchFilter,
-        num_results: Number(numResults),
-        source_types: sourceFilters,
-        document_filter: documentFilter.split(',').map((name) => name.trim()).filter(Boolean),
-      }, (streamEvent) => {
-        setStreamStatus((status) => status === 'Connecting' ? 'Streaming' : status);
+      const payload = buildQueryPayload({
+        prompt,
+        asOf,
+        tierOverride,
+      });
+
+      await streamQuery(payload, (streamEvent) => {
+        setStreamStatus((status) => (status === 'Connecting' ? 'Streaming' : status));
         receiveEvent(streamEvent, streamState);
       }, controller.signal);
-      setStreamStatus((status) => status === 'Error' ? status : 'Complete');
-      saveResult('Complete');
+
+      const finalStatus = streamState.doneStatus || 'Complete';
+      setStatusMessage('');
+      setStreamStatus((status) => (status === 'Error' ? status : finalStatus));
+      saveResult(finalStatus);
     } catch (error) {
       if (controller.signal.aborted) return;
       const message = error instanceof Error ? error.message : 'The query stream failed unexpectedly.';
+      setStatusMessage('');
       setStreamError(message);
       setStreamStatus('Error');
       saveResult('Failed');
@@ -203,6 +270,7 @@ function QueryWorkspaceScreen({ Icon, search }) {
     const queryId = activeQueryIdRef.current;
     controllerRef.current?.abort();
     controllerRef.current = null;
+    setStatusMessage('');
     setStreamStatus('Stopped');
     if (queryId) updateHistory(queryId, { status: 'Stopped', answer: answerRef.current });
   };
@@ -217,19 +285,12 @@ function QueryWorkspaceScreen({ Icon, search }) {
     answerRef.current = item.answer || '';
     setQuery(item.prompt);
     setAnswer(item.answer || '');
-    setExplanation(item.explanation || '');
-    setFindings(item.findings || []);
     setCitations(item.citations || []);
-    setConfidence(item.confidence || null);
-    setAffectedServices(item.affectedServices || []);
+    setWarnings(item.warnings || []);
+    setTraceMeta(item.traceMeta || null);
+    setStatusMessage('');
     setStreamError('');
-    setStreamStatus(item.answer ? 'Complete' : 'Idle');
-  };
-
-  const toggleSource = (source) => {
-    setSourceFilters((current) => current.includes(source)
-      ? current.filter((item) => item !== source)
-      : [...current, source]);
+    setStreamStatus(item.answer ? (item.status || 'Complete') : 'Idle');
   };
 
   const addToCaseBoard = () => {
@@ -238,11 +299,18 @@ function QueryWorkspaceScreen({ Icon, search }) {
   };
 
   const exportReport = () => {
-    const markdown = buildRcaMarkdown({ query, answer, explanation, findings, citations, confidence });
+    const markdown = buildRcaMarkdown({
+      query,
+      answer,
+      explanation: '',
+      findings: [],
+      citations,
+      confidence: null,
+    });
     downloadRcaMarkdown(markdown, 'veridex-rca.md');
   };
 
-  const openTool = (tool) => setActiveTool((current) => current === tool ? '' : tool);
+  const openTool = (tool) => setActiveTool((current) => (current === tool ? '' : tool));
 
   return (
     <>
@@ -261,7 +329,8 @@ function QueryWorkspaceScreen({ Icon, search }) {
             <div className="panel-heading">
               <div><h2>Ask Veridex</h2><p>Describe the issue or question you want to investigate.</p></div>
               <span className={`stream-indicator ${isStreaming ? 'is-streaming' : streamStatus === 'Error' ? 'has-error' : ''}`}>
-                <i className="status-dot" />{streamStatus === 'Connecting' ? 'Connecting' : streamStatus === 'Streaming' ? 'Streaming response' : streamStatus}
+                <i className="status-dot" />
+                {isStreaming && statusMessage ? statusMessage : (streamStatus === 'Streaming' ? 'Streaming response' : streamStatus)}
               </span>
             </div>
             <form onSubmit={runQuery}>
@@ -286,33 +355,40 @@ function QueryWorkspaceScreen({ Icon, search }) {
 
           <section className="panel query-response-panel" aria-live="polite">
             <div className="panel-heading">
-              <div><h2>AI response</h2><p>Answer, reasoning, and evidence from your knowledge base.</p></div>
-              {confidence && <span className="confidence-pill"><i />{confidence.label} confidence</span>}
+              <div><h2>AI response</h2><p>Answer, warnings, and evidence from your knowledge base.</p></div>
+              {traceMeta?.latency_ms !== null && traceMeta?.latency_ms !== undefined && (
+                <span className="confidence-pill"><i />{traceMeta.tier || 'Auto'} · {Math.round(traceMeta.latency_ms)} ms</span>
+              )}
             </div>
             {streamStatus === 'Idle' && !answer && (
               <div className="query-empty-response"><span className="response-spark"><Icon name="spark" size={20} /></span><strong>Your answer will appear here</strong><p>Submit a question to start a streamed investigation.</p></div>
             )}
             {streamError && <div className="query-stream-error" role="alert"><strong>Unable to complete query</strong><span>{streamError}</span></div>}
-            {answer && <div className="answer-content">{answer}</div>}
-            {explanation && <div className="answer-explanation"><h3>Explanation</h3><p>{explanation}</p></div>}
-            {findings.length > 0 && (
-              <div className="key-findings">
-                <h3>Key findings</h3>
-                {findings.map((finding) => (
-                  <div className="finding-row" key={finding.id}>
-                    <i className="finding-marker" /><span>{finding.text}</span>
-                    {finding.citationIds.map((citationId) => {
-                      const citation = citations.find((item) => item.id === citationId);
-                      return citation ? <button type="button" className="inline-citation" key={citationId} onClick={() => setSelectedCitation(citation)}>Evidence <Icon name="arrow" size={11} /></button> : null;
-                    })}
+            {warnings.length > 0 && (
+              <div className="query-stream-error" role="status">
+                {warnings.map((warning, index) => (
+                  <div key={`${warning.code}-${index}`} style={{ display: 'flex', gap: '0.5rem', alignItems: 'baseline', flexWrap: 'wrap' }}>
+                    <strong>{warning.code}:</strong>{' '}
+                    <span>{warning.message}</span>
                   </div>
                 ))}
+              </div>
+            )}
+            {answer && <div className="answer-content">{answer}</div>}
+            {traceMeta?.trace_id && (
+              <div className="response-evidence-links">
+                <span>Trace</span>
+                <span className="evidence-id">{traceMeta.trace_id}</span>
               </div>
             )}
             {citations.length > 0 && (
               <div className="response-evidence-links">
                 <span>Evidence</span>
-                {citations.map((citation) => <button type="button" key={citation.id} onClick={() => setSelectedCitation(citation)}><Icon name="file" size={12} />{citation.source}</button>)}
+                {citations.map((citation) => (
+                  <button type="button" key={citation.id} onClick={() => setSelectedCitation(citation)}>
+                    <Icon name="file" size={12} />{citation.source}
+                  </button>
+                ))}
               </div>
             )}
           </section>
@@ -324,7 +400,7 @@ function QueryWorkspaceScreen({ Icon, search }) {
                 <button className="query-history-item" key={item.id} type="button" onClick={() => loadHistory(item)}>
                   <span className="history-search-icon"><Icon name="search" size={14} /></span>
                   <span className="history-query-copy"><strong>{item.prompt}</strong><small>{item.time}</small></span>
-                  <span className={`history-status ${item.status.toLowerCase()}`}><i className="status-dot" />{item.status}</span>
+                  <span className={`history-status ${item.status.toLowerCase().replaceAll(' ', '-')}`}><i className="status-dot" />{item.status}</span>
                 </button>
               ))}
               {visibleHistory.length === 0 && <p className="history-empty">No saved queries match your search.</p>}
@@ -334,32 +410,16 @@ function QueryWorkspaceScreen({ Icon, search }) {
 
         <aside className="query-side-column">
           <section className="panel query-config-panel">
-            <div className="panel-heading"><div><h2>Query configuration</h2><p>Control how Veridex searches your sources.</p></div><span className="panel-icon"><Icon name="settings" size={16} /></span></div>
+            <div className="panel-heading"><div><h2>Query configuration</h2><p>Control temporal scope and tier override.</p></div><span className="panel-icon"><Icon name="settings" size={16} /></span></div>
             <div className="query-config-fields">
-              <label className="field-label" htmlFor="query-as-of"><code>as_of</code> · Knowledge available at</label>
+              <label className="field-label" htmlFor="query-as-of"><code>as_of</code> · Knowledge available at (UTC ISO-8601)</label>
               <input id="query-as-of" className="ingestion-input" type="datetime-local" value={asOf} onChange={(event) => setAsOf(event.target.value)} />
-              <label className="field-label" htmlFor="retrieval-tier">Retrieval tier</label>
-              <select id="retrieval-tier" className="ingestion-input" value={retrievalTier} onChange={(event) => setRetrievalTier(event.target.value)}>
-                <option value="exact">Tier 0 · Exact match</option>
-                <option value="semantic">Tier 1 · Semantic</option>
-                <option value="hybrid">Tier 2 · Hybrid retrieval</option>
-              </select>
-              <label className="field-label" htmlFor="search-filter">Search filter</label>
-              <select id="search-filter" className="ingestion-input" value={searchFilter} onChange={(event) => setSearchFilter(event.target.value)}>
-                <option value="hybrid">Hybrid search</option>
-                <option value="semantic">Semantic similarity</option>
-                <option value="keyword">Keyword match</option>
-              </select>
-              <div className="query-config-split">
-                <div><label className="field-label" htmlFor="result-count">Number of results</label><select id="result-count" className="ingestion-input" value={numResults} onChange={(event) => setNumResults(event.target.value)}><option value="5">5 results</option><option value="10">10 results</option><option value="20">20 results</option></select></div>
-                <div><label className="field-label" htmlFor="document-filter">Relevant docs</label><input id="document-filter" className="ingestion-input" value={documentFilter} onChange={(event) => setDocumentFilter(event.target.value)} placeholder="Filter by name" /></div>
-              </div>
-              <fieldset className="source-filter-fieldset">
-                <legend>Knowledge sources</legend>
-                {sources.map((source) => (
-                  <label className="source-filter-option" key={source}><input type="checkbox" checked={sourceFilters.includes(source)} onChange={() => toggleSource(source)} /><span>{source}</span></label>
+              <label className="field-label" htmlFor="tier-override"><code>tier_override</code> · Retrieval tier</label>
+              <select id="tier-override" className="ingestion-input" value={tierOverride} onChange={(event) => setTierOverride(event.target.value)}>
+                {TIER_OPTIONS.map((option) => (
+                  <option key={option.value || 'auto'} value={option.value}>{option.label}</option>
                 ))}
-              </fieldset>
+              </select>
             </div>
           </section>
 
@@ -369,7 +429,10 @@ function QueryWorkspaceScreen({ Icon, search }) {
               <div className="citation-list">
                 {citations.map((citation) => (
                   <button className="citation-item" key={citation.id} type="button" onClick={() => setSelectedCitation(citation)}>
-                    <span className="citation-claim"><strong>{citation.claim}</strong><small>{citation.source}{citation.locator ? ` · ${citation.locator}` : ''}</small></span>
+                    <span className="citation-claim">
+                      <strong>{citation.claim}{citation.verified ? ' ✓' : ''}</strong>
+                      <small>{citation.type} · {citation.source}{citation.locator ? ` · ${citation.locator}` : ''}</small>
+                    </span>
                     <Icon name="arrow" size={14} />
                   </button>
                 ))}
@@ -381,7 +444,6 @@ function QueryWorkspaceScreen({ Icon, search }) {
             <div className="panel-heading"><div><h2>Investigation tools</h2><p>Take the investigation further.</p></div></div>
             <div className="investigation-tool-grid">
               <button type="button" className={activeTool === 'case' ? 'selected' : ''} onClick={() => openTool('case')}><Icon name="file" size={15} /><span>Incident Case Board</span></button>
-              <button type="button" className={activeTool === 'blast' ? 'selected' : ''} onClick={() => openTool('blast')}><Icon name="nodes" size={15} /><span>Blast Radius</span></button>
               <button type="button" className={activeTool === 'compare' ? 'selected' : ''} onClick={() => openTool('compare')}><Icon name="chart" size={15} /><span>Compare results</span></button>
               <button type="button" disabled={!answer} onClick={exportReport}><Icon name="arrow" size={15} /><span>Export Markdown RCA</span></button>
             </div>
@@ -389,14 +451,8 @@ function QueryWorkspaceScreen({ Icon, search }) {
               <div className="tool-detail-panel">
                 <div className="tool-detail-heading"><strong>Incident Case Board</strong><button type="button" onClick={() => setActiveTool('')} aria-label="Close case board">×</button></div>
                 {query.trim() && <button className="case-add-button" type="button" onClick={addToCaseBoard}>Add current query to board</button>}
-                {caseItems.map((item) => <div className="case-row" key={item.id}><span><strong>{item.title}</strong><small>{item.status}</small></span><button type="button" onClick={() => setCaseItems((items) => items.map((caseItem) => caseItem.id === item.id ? { ...caseItem, status: 'Resolved' } : caseItem))}>{item.status === 'Resolved' ? 'Resolved' : 'Resolve'}</button></div>)}
+                {caseItems.map((item) => <div className="case-row" key={item.id}><span><strong>{item.title}</strong><small>{item.status}</small></span><button type="button" onClick={() => setCaseItems((items) => items.map((caseItem) => (caseItem.id === item.id ? { ...caseItem, status: 'Resolved' } : caseItem)))}>{item.status === 'Resolved' ? 'Resolved' : 'Resolve'}</button></div>)}
                 {caseItems.length === 0 && <p className="tool-empty">Add this query to start an incident case.</p>}
-              </div>
-            )}
-            {activeTool === 'blast' && (
-              <div className="tool-detail-panel">
-                <div className="tool-detail-heading"><strong>Blast Radius</strong><button type="button" onClick={() => setActiveTool('')} aria-label="Close blast radius">×</button></div>
-                {affectedServices.length ? <div className="service-impact-list">{affectedServices.map((service) => <span key={service}><i className="status-dot warning-dot" />{service}</span>)}</div> : <p className="tool-empty">Impacted services will be listed when the query stream returns a blast_radius event.</p>}
               </div>
             )}
             {activeTool === 'compare' && (
@@ -419,9 +475,14 @@ function QueryWorkspaceScreen({ Icon, search }) {
         <div className="evidence-backdrop" onClick={() => setSelectedCitation(null)}>
           <aside className="evidence-drawer panel" role="dialog" aria-modal="true" aria-labelledby="evidence-title" onClick={(event) => event.stopPropagation()}>
             <div className="evidence-drawer-heading"><div><span className="eyebrow"><span /> Source evidence</span><h2 id="evidence-title">{selectedCitation.source}</h2></div><button type="button" className="modal-close" onClick={() => setSelectedCitation(null)} aria-label="Close evidence drawer">×</button></div>
-            <div className="evidence-meta"><span>{selectedCitation.locator || 'Source document'}</span><span className="evidence-id">Citation {selectedCitation.id}</span></div>
+            <div className="evidence-meta">
+              <span>{selectedCitation.locator || selectedCitation.type}</span>
+              <span className="evidence-id">{selectedCitation.verified ? 'Verified' : 'Unverified'} · {selectedCitation.id}</span>
+            </div>
             <div className="evidence-claim"><small>Supports this claim</small><p>{selectedCitation.claim}</p></div>
-            <div className="evidence-excerpt"><small>Evidence excerpt</small><blockquote>{selectedCitation.excerpt}</blockquote></div>
+            {selectedCitation.excerpt && (
+              <div className="evidence-excerpt"><small>Evidence excerpt</small><blockquote>{selectedCitation.excerpt}</blockquote></div>
+            )}
             <button className="quick-action secondary-action evidence-close-button" type="button" onClick={() => setSelectedCitation(null)}>Close evidence</button>
           </aside>
         </div>

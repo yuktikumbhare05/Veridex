@@ -1,20 +1,20 @@
 import { useMemo, useRef, useState } from 'react';
+import { apiClient } from '../services/apiClient.js';
 
-const supportedExtensions = ['.pdf', '.docx', '.doc', '.txt', '.md', '.markdown', '.json', '.csv', '.html', '.htm'];
+const supportedExtensions = ['.md', '.txt', '.json', '.pdf'];
 const stages = [
-  'Document uploaded',
-  'Text extraction',
-  'Chunking',
-  'Embedding generation',
-  'Knowledge graph linking',
-  'Indexing completed',
+  'PENDING',
+  'PARSED',
+  'CHUNKED',
+  'EMBEDDED',
+  'GRAPH_EXTRACTED',
+  'READY',
 ];
 
 const startingDocuments = [
   { id: 'doc-1', name: 'engineering-handbook.pdf', type: 'PDF', version: 'v2.1', date: 'Dec 24, 2026', status: 'Indexed', source: 'Internal docs', tags: ['engineering', 'handbook'], metadata: { team: 'Platform' }, archived: false },
   { id: 'doc-2', name: 'incident-redis-timeout.md', type: 'Markdown', version: 'v1.0', date: 'Dec 24, 2026', status: 'Processing', source: 'Incident report', tags: ['incident', 'payments'], metadata: { team: 'Payments' }, archived: false },
   { id: 'doc-3', name: 'api-gateway-changelog.json', type: 'JSON', version: 'v3.4', date: 'Dec 23, 2026', status: 'Indexed', source: 'GitHub repository', tags: ['api', 'gateway'], metadata: { team: 'Platform' }, archived: false },
-  { id: 'doc-4', name: 'on-call-runbook.docx', type: 'DOCX', version: 'v1.2', date: 'Dec 22, 2026', status: 'Needs review', source: 'Internal docs', tags: ['on-call'], metadata: { team: 'SRE' }, archived: false },
 ];
 
 function formatSize(bytes) {
@@ -24,9 +24,7 @@ function formatSize(bytes) {
 
 function getFileType(name) {
   const extension = name.split('.').pop()?.toLowerCase();
-  if (extension === 'md' || extension === 'markdown') return 'Markdown';
-  if (extension === 'doc' || extension === 'docx') return extension.toUpperCase();
-  if (extension === 'htm' || extension === 'html') return 'HTML';
+  if (extension === 'md') return 'Markdown';
   return extension?.toUpperCase() || 'File';
 }
 
@@ -35,6 +33,7 @@ function IngestionScreen({ Icon, search }) {
   const [selectedFiles, setSelectedFiles] = useState([]);
   const [documents, setDocuments] = useState(startingDocuments);
   const [isDragging, setIsDragging] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
   const [sourceType, setSourceType] = useState('Internal docs');
   const [documentName, setDocumentName] = useState('');
   const [version, setVersion] = useState('v1.0');
@@ -77,16 +76,16 @@ function IngestionScreen({ Icon, search }) {
       })),
     ]);
     setValidationError(rejected.length
-      ? `Unsupported format${rejected.length > 1 ? 's' : ''}: ${rejected.map((file) => file.name).join(', ')}`
+      ? `Unsupported format${rejected.length > 1 ? 's' : ''} (allowed: ${supportedExtensions.join(', ')}): ${rejected.map((file) => file.name).join(', ')}`
       : '');
     if (accepted.length) setNotification(`${accepted.length} file${accepted.length === 1 ? '' : 's'} staged and ready to ingest.`);
   };
 
-  const createDocument = ({ name, type, status = 'Queued' }) => ({
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  const createDocument = ({ id, name, type, versionLabel, status = 'Queued' }) => ({
+    id: id || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     name,
     type,
-    version: version.trim() || 'v1.0',
+    version: versionLabel || version.trim() || 'v1.0',
     date: new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date()),
     status,
     source: sourceType,
@@ -95,19 +94,63 @@ function IngestionScreen({ Icon, search }) {
     archived: false,
   });
 
-  const queueSelectedFiles = () => {
-    if (!selectedFiles.length) return;
-    const newDocuments = selectedFiles.map(({ file }) => createDocument({
-      name: documentName.trim() && selectedFiles.length === 1 ? documentName.trim() : file.name,
-      type: getFileType(file.name),
-    }));
-    setDocuments((current) => [...newDocuments, ...current]);
-    setTrackerDocument(newDocuments[0].name);
-    setActiveStage(0);
-    setTrackerStatus('Queued');
-    setNotification(`${newDocuments.length} document${newDocuments.length === 1 ? '' : 's'} added to the ingestion queue.`);
-    setSelectedFiles([]);
-    setDocumentName('');
+  const queueSelectedFiles = async () => {
+    if (!selectedFiles.length || isUploading) return;
+    setIsUploading(true);
+    setValidationError('');
+    setNotification('');
+
+    const uploadedDocs = [];
+    const failed = [];
+
+    for (const { file } of selectedFiles) {
+      const title = documentName.trim() && selectedFiles.length === 1 ? documentName.trim() : file.name;
+      const formData = new FormData();
+      formData.append('file', file);
+      if (title) formData.append('title', title);
+      formData.append('source_uri', `upload://${file.name}`);
+
+      const metadata = {};
+      if (metadataKey.trim() && metadataValue.trim()) {
+        metadata[metadataKey.trim()] = metadataValue.trim();
+      }
+      const parsedTags = tags.split(',').map((tag) => tag.trim()).filter(Boolean);
+      if (parsedTags.length) metadata.tags = parsedTags;
+      if (Object.keys(metadata).length) {
+        formData.append('metadata', JSON.stringify(metadata));
+      }
+
+      try {
+        const result = await apiClient.post('/ingest', formData);
+        const stageIndex = result?.stage ? Math.max(0, stages.indexOf(result.stage)) : 0;
+        uploadedDocs.push(createDocument({
+          id: result?.document_id || undefined,
+          name: title,
+          type: getFileType(file.name),
+          versionLabel: result?.version ? `v${result.version}` : version.trim() || 'v1.0',
+          status: result?.status || 'Queued',
+        }));
+        setTrackerDocument(title);
+        setActiveStage(stageIndex);
+        setTrackerStatus(result?.stage || result?.status || 'PENDING');
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Upload failed.';
+        failed.push(`${file.name}: ${message}`);
+      }
+    }
+
+    if (uploadedDocs.length) {
+      setDocuments((current) => [...uploadedDocs, ...current]);
+      setNotification(`${uploadedDocs.length} document${uploadedDocs.length === 1 ? '' : 's'} submitted to POST /api/v1/ingest.`);
+      setSelectedFiles([]);
+      setDocumentName('');
+    }
+
+    if (failed.length) {
+      setValidationError(failed.join(' | '));
+    }
+
+    setIsUploading(false);
   };
 
   const queuePastedText = () => {
@@ -177,7 +220,7 @@ function IngestionScreen({ Icon, search }) {
         <div className="ingestion-left-column">
           <section className="panel ingestion-screen-panel upload-panel">
             <div className="panel-heading">
-              <div><h2>Upload documents</h2><p>Import files into your team&apos;s knowledge base.</p></div>
+              <div><h2>Upload documents</h2><p>Import files via <code>POST /api/v1/ingest</code> (max 10 MB).</p></div>
               <span className="panel-icon"><Icon name="file" size={17} /></span>
             </div>
             <div
@@ -222,12 +265,14 @@ function IngestionScreen({ Icon, search }) {
                 {selectedFiles.map(({ id, file }) => (
                   <div className="staged-file" key={id}>
                     <span className="queue-file-icon"><Icon name="file" size={15} /></span>
-                    <span className="staged-file-copy"><strong>{file.name}</strong><small>{formatSize(file.size)} · Ready to queue</small></span>
+                    <span className="staged-file-copy"><strong>{file.name}</strong><small>{formatSize(file.size)} · Ready to upload</small></span>
                     <span className="staged-progress"><span><i /></span><small>Ready</small></span>
                     <button className="remove-file" type="button" onClick={() => setSelectedFiles((current) => current.filter((item) => item.id !== id))} aria-label={`Remove ${file.name}`}>×</button>
                   </div>
                 ))}
-                <button className="quick-action primary-action queue-files-button" type="button" onClick={queueSelectedFiles}>Add to ingestion queue <Icon name="arrow" size={15} /></button>
+                <button className="quick-action primary-action queue-files-button" type="button" disabled={isUploading} onClick={queueSelectedFiles}>
+                  {isUploading ? 'Uploading…' : 'Upload to /api/v1/ingest'} <Icon name="arrow" size={15} />
+                </button>
               </div>
             )}
           </section>
@@ -288,16 +333,16 @@ function IngestionScreen({ Icon, search }) {
               <span className={`tracker-state ${trackerStatus === 'Processing' ? 'processing' : 'queued'}`}><i className="status-dot" />{trackerStatus}</span>
             </div>
             <div className="tracker-document"><span className="queue-file-icon"><Icon name="file" size={15} /></span><strong>{trackerDocument}</strong><span>{Math.min(activeStage + 1, stages.length)}/{stages.length}</span></div>
-            <div className="tracker-progress"><span><i style={{ width: `${trackerStatus === 'Processing' ? ((activeStage + 1) / stages.length) * 100 : 0}%` }} /></span><small>{trackerStatus === 'Processing' ? Math.round(((activeStage + 1) / stages.length) * 100) : 0}%</small></div>
+            <div className="tracker-progress"><span><i style={{ width: `${((activeStage + 1) / stages.length) * 100}%` }} /></span><small>{Math.round(((activeStage + 1) / stages.length) * 100)}%</small></div>
             <ol className="stage-list">
               {stages.map((stage, index) => {
-                const complete = trackerStatus === 'Processing' && index < activeStage;
-                const current = trackerStatus === 'Processing' && index === activeStage;
+                const complete = index < activeStage;
+                const current = index === activeStage;
                 return (
                   <li className={`${complete ? 'is-complete' : ''}${current ? ' is-current' : ''}`} key={stage}>
                     <span className="stage-marker">{complete ? '✓' : index + 1}</span>
                     <span>{stage}</span>
-                    <small>{complete ? 'Completed' : current ? 'In progress' : 'Waiting'}</small>
+                    <small>{complete ? 'Completed' : current ? 'Current' : 'Waiting'}</small>
                   </li>
                 );
               })}

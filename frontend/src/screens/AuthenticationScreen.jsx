@@ -1,19 +1,46 @@
 import { useState } from 'react';
+import { apiClient, getApiKey, setApiKey } from '../services/apiClient.js';
+
+const DEV_API_KEY = 'vx-dev-prod-core-reviewer';
 
 function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
-  const [mode, setMode] = useState('signin');
-  const [fullName, setFullName] = useState('');
-  const [workspaceName, setWorkspaceName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [apiKeyInput, setApiKeyInput] = useState(() => getApiKey() || DEV_API_KEY);
+  const [rememberKey, setRememberKey] = useState(true);
+  const [showKey, setShowKey] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
 
-  const isSignUp = mode === 'signup';
+  const useDevKey = () => {
+    setApiKeyInput(DEV_API_KEY);
+    setError('');
+    setNotice('Loaded local dev reviewer key.');
+  };
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
-    onAuthenticated();
+    const candidate = apiKeyInput.trim();
+    if (!candidate) {
+      setError('Enter an X-API-Key to connect to the Veridex Gateway.');
+      return;
+    }
+
+    setVerifying(true);
+    setError('');
+    setNotice('');
+
+    try {
+      const response = await apiClient.get('/workspaces', { apiKey: candidate });
+      setApiKey(candidate, { persist: rememberKey });
+      const count = Array.isArray(response?.workspaces) ? response.workspaces.length : 0;
+      setNotice(`Authenticated. ${count} workspace${count === 1 ? '' : 's'} accessible.`);
+      onAuthenticated();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to verify API key.';
+      setError(message);
+    } finally {
+      setVerifying(false);
+    }
   };
 
   return (
@@ -105,39 +132,62 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
           </div>
           <div className="auth-form-heading">
             <span className="auth-form-eyebrow">Workspace access</span>
-            <h2>{isSignUp ? 'Create your workspace' : 'Welcome back'}</h2>
-            <p>{isSignUp ? 'Start building a more reliable knowledge workflow.' : 'Sign in to continue to your investigation workspace.'}</p>
-          </div>
-
-          <div className="auth-mode-switch" role="tablist" aria-label="Account access">
-            <button type="button" role="tab" aria-selected={!isSignUp} className={!isSignUp ? 'active' : ''} onClick={() => { setMode('signin'); setNotice(''); }}>Sign in</button>
-            <button type="button" role="tab" aria-selected={isSignUp} className={isSignUp ? 'active' : ''} onClick={() => { setMode('signup'); setNotice(''); }}>Create account</button>
+            <h2>Connect with API Key</h2>
+            <p>Authenticate with your workspace <code>X-API-Key</code>. It is verified against <code>GET /api/v1/workspaces</code>.</p>
           </div>
 
           <form className="auth-form" onSubmit={submit}>
-            {isSignUp && (
-              <>
-                <label className="auth-field" htmlFor="auth-full-name"><span>Full name</span><input id="auth-full-name" autoComplete="name" required value={fullName} onChange={(event) => setFullName(event.target.value)} placeholder="Your name" /></label>
-                <label className="auth-field" htmlFor="auth-workspace"><span>Workspace name</span><input id="auth-workspace" required value={workspaceName} onChange={(event) => setWorkspaceName(event.target.value)} placeholder="Your team or company" /></label>
-              </>
-            )}
-            <label className="auth-field" htmlFor="auth-email"><span>Work email</span><input id="auth-email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@company.com" /></label>
-            <label className="auth-field" htmlFor="auth-password">
-              <span>Password</span>
-              <span className="auth-password-wrap"><input id="auth-password" type={showPassword ? 'text' : 'password'} autoComplete={isSignUp ? 'new-password' : 'current-password'} minLength={8} required value={password} onChange={(event) => setPassword(event.target.value)} placeholder={isSignUp ? 'At least 8 characters' : 'Enter your password'} /><button type="button" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? 'Hide' : 'Show'}</button></span>
+            <label className="auth-field" htmlFor="auth-api-key">
+              <span>X-API-Key</span>
+              <span className="auth-password-wrap">
+                <input
+                  id="auth-api-key"
+                  type={showKey ? 'text' : 'password'}
+                  autoComplete="off"
+                  required
+                  value={apiKeyInput}
+                  onChange={(event) => {
+                    setApiKeyInput(event.target.value);
+                    setError('');
+                  }}
+                  placeholder="vx-..."
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKey((visible) => !visible)}
+                  aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                >
+                  {showKey ? 'Hide' : 'Show'}
+                </button>
+              </span>
             </label>
 
-            {isSignUp ? (
-              <label className="auth-terms"><input type="checkbox" required /><span>I agree to the <a href="#terms">Terms of Service</a> and <a href="#privacy">Privacy Policy</a>.</span></label>
-            ) : (
-              <div className="auth-form-options"><label><input type="checkbox" defaultChecked /><span>Keep me signed in</span></label><button type="button" onClick={() => setNotice('Password recovery is not connected in this preview.')}>Forgot password?</button></div>
-            )}
+            <div className="auth-form-options">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={rememberKey}
+                  onChange={(event) => setRememberKey(event.target.checked)}
+                />
+                <span>Remember in this browser</span>
+              </label>
+              <button type="button" onClick={useDevKey}>Use dev key</button>
+            </div>
 
+            {error && <p className="auth-notice" role="alert">{error}</p>}
             {notice && <p className="auth-notice" role="status">{notice}</p>}
-            <button className="auth-submit-button" type="submit">{isSignUp ? 'Create workspace' : 'Sign in'} <span>→</span></button>
+            <button className="auth-submit-button" type="submit" disabled={verifying}>
+              {verifying ? 'Verifying…' : 'Verify & enter workspace'} <span>→</span>
+            </button>
           </form>
 
-          <div className="auth-secure-note"><span className="auth-lock-mark">✓</span><span><strong>Secure workspace access</strong><small>Authentication is a frontend preview; no credentials are sent.</small></span></div>
+          <div className="auth-secure-note">
+            <span className="auth-lock-mark">✓</span>
+            <span>
+              <strong>Gateway API key auth</strong>
+              <small>Verified live against GET /api/v1/workspaces before storing locally.</small>
+            </span>
+          </div>
         </div>
         <div className="auth-content-footer">Need help? <a href="mailto:support@veridex.dev">Contact support</a></div>
       </section>

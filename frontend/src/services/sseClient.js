@@ -1,7 +1,12 @@
-const queryStreamEndpoint = import.meta.env?.VITE_QUERY_STREAM_URL || '/api/query/stream';
+import { buildHeaders, getApiBaseUrl, parseErrorResponse } from './apiClient.js';
+
+export function getQueryStreamEndpoint() {
+  return `${getApiBaseUrl()}/query`;
+}
 
 function parseEventBlock(block) {
   let event = 'message';
+  let id;
   const dataLines = [];
 
   for (const line of block.split(/\r\n|\r|\n/)) {
@@ -10,6 +15,7 @@ function parseEventBlock(block) {
     const field = separator === -1 ? line : line.slice(0, separator);
     const value = separator === -1 ? '' : line.slice(separator + 1).replace(/^ /, '');
     if (field === 'event') event = value;
+    if (field === 'id') id = value;
     if (field === 'data') dataLines.push(value);
   }
 
@@ -19,14 +25,14 @@ function parseEventBlock(block) {
   try {
     data = JSON.parse(rawData);
   } catch {
-    if (event !== 'answer_delta') {
+    if (event !== 'token') {
       throw new Error(`Invalid JSON in the "${event}" query stream event.`);
     }
-    data = { text: rawData };
+    data = { delta: rawData };
   }
 
   if (event === 'message' && typeof data?.type === 'string') event = data.type;
-  return { event, data };
+  return id !== undefined ? { id, event, data } : { event, data };
 }
 
 export async function readSseStream(stream, onEvent) {
@@ -67,18 +73,21 @@ export async function readSseStream(stream, onEvent) {
 }
 
 export async function streamQuery(payload, onEvent, signal) {
-  const response = await fetch(queryStreamEndpoint, {
+  const response = await fetch(getQueryStreamEndpoint(), {
     method: 'POST',
-    headers: {
-      Accept: 'text/event-stream',
-      'Content-Type': 'application/json',
-    },
+    headers: buildHeaders({
+      headers: {
+        Accept: 'text/event-stream',
+        'Content-Type': 'application/json',
+      },
+      body: payload,
+    }),
     body: JSON.stringify(payload),
     signal,
   });
 
   if (!response.ok) {
-    throw new Error(`Query request failed with HTTP ${response.status}.`);
+    throw await parseErrorResponse(response);
   }
 
   const contentType = response.headers.get('content-type') || '';
