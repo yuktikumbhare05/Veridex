@@ -195,4 +195,24 @@ describe('Integration: ingest & documents endpoints', () => {
     expect(res.status).toBe(401);
     expect(res.body.error.code).toBe('MISSING_API_KEY');
   });
+
+  it('serves public GET / and HEAD / with 200 status for platform probes', async () => {
+    const getRes = await request(app).get('/');
+    expect(getRes.status).toBe(200);
+    expect(getRes.body).toEqual({
+      service: 'veridex-gateway',
+      status: 'ok',
+      health: '/api/v1/health',
+    });
+
+    const headRes = await request(app).head('/');
+    expect(headRes.status).toBe(200);
+    expect(headRes.text).toBeUndefined();
+  });
+
+  it('keeps unknown routes returning 404 NOT_FOUND', async () => {
+    const res = await request(app).get('/nonexistent-route');
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
+  });
 });

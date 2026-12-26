@@ -16,6 +16,14 @@ export function createApp() {
   // Bounded JSON parser matching the 10 MB upload cap (plus small metadata headroom)
   app.use(express.json({ limit: '11mb' }));
 
+  app.get('/', (_req, res) => {
+    res.status(200).json({
+      service: 'veridex-gateway',
+      status: 'ok',
+      health: '/api/v1/health',
+    });
+  });
+
   app.use('/api/v1', apiRouter);
   app.use('/mcp', mcpRoutes);
 

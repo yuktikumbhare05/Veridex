@@ -14,7 +14,7 @@ const jsonRpcRequestSchema = z.object({
   jsonrpc: z.literal('2.0'),
   id: z.union([z.string(), z.number(), z.null()]).optional(),
   method: z.string().min(1),
-  params: z.record(z.any()).optional().default({}),
+  params: z.record(z.string(), z.any()).optional().default({}),
 });
 
 const searchVeridexArgsSchema = z.object({

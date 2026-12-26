@@ -28,7 +28,7 @@ export const ingestPasteSchema = z
       .default('text/markdown'),
     access_scope: accessScopeSchema.default('internal'),
     event_timestamp: isoDateTimeSchema.optional(),
-    metadata: z.record(z.unknown()).optional(),
+    metadata: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 
@@ -42,7 +42,7 @@ export const ingestWebhookSchema = z
     payload: z.string().max(10 * 1024 * 1024),
     access_scope: accessScopeSchema.default('internal'),
     event_timestamp: isoDateTimeSchema.optional(),
-    metadata: z.record(z.unknown()).optional(),
+    metadata: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 
