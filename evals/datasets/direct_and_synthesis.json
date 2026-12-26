@@ -1,0 +1,387 @@
+{
+  "dataset_name": "direct_and_synthesis",
+  "version": "1.0.0",
+  "description": "24 curated golden evaluation questions (12 direct_lookup + 12 multi_doc_synthesis) grounded strictly in database/seeds/sample_corpus/.",
+  "questions": [
+    {
+      "id": "DS-001",
+      "slice": "TIER_0_DIRECT",
+      "category": "direct_lookup",
+      "workspace_id": "prod-core",
+      "query": "What is the current version of AuthService and how long do its issued access tokens live?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": ["sample_corpus/architecture/02_auth_service.md"],
+      "required_facts": ["AuthService current version is 2.4.1", "access tokens are short-lived at 15 minutes"],
+      "forbidden_claims": ["AuthService uses 24-hour access tokens", "AuthService version is 4.8.0"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-002",
+      "slice": "TIER_0_DIRECT",
+      "category": "direct_lookup",
+      "workspace_id": "prod-core",
+      "query": "What port does PgBouncer expose for IPv4 session pooling and what is its default_pool_size?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": ["sample_corpus/architecture/05_pgbouncer_topology.md"],
+      "required_facts": ["port 6543", "default_pool_size = 20", "reserve_pool_size = 5"],
+      "forbidden_claims": ["port 5432 is used by PgBouncer", "default_pool_size = 100"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-003",
+      "slice": "TIER_0_DIRECT",
+      "category": "direct_lookup",
+      "workspace_id": "prod-core",
+      "query": "What are the TCP keepalive, connection pool wait timeout, and idle eviction interval for RedisPool?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": ["sample_corpus/architecture/04_redis_pool.md"],
+      "required_facts": ["TCP keepalive is 60s", "connection pool wait timeout is 500ms", "idle eviction interval is 30s"],
+      "forbidden_claims": ["RedisPool wait timeout is 2500ms", "TCP keepalive is disabled"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-004",
+      "slice": "TIER_0_DIRECT",
+      "category": "direct_lookup",
+      "workspace_id": "prod-core",
+      "query": "What is the checkout authorization p95 SLA for PaymentsAPI?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": ["sample_corpus/architecture/03_payments_api.md"],
+      "required_facts": ["under 250ms", "circuit breaking triggers after 5 consecutive 5000ms checkout waits"],
+      "forbidden_claims": ["checkout authorization p95 SLA is 2500ms"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-005",
+      "slice": "TIER_0_DIRECT",
+      "category": "direct_lookup",
+      "workspace_id": "prod-core",
+      "query": "What exact change did PR #4233 make to OrderGateway's AuthService gRPC timeout?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": ["sample_corpus/changelogs/03_pr_4233_gateway_timeouts.md"],
+      "required_facts": ["reduced from 300ms to 120ms", "OrderGateway version 5.1.2"],
+      "forbidden_claims": ["increased AuthService gRPC timeout to 500ms"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-006",
+      "slice": "TIER_0_DIRECT",
+      "category": "direct_lookup",
+      "workspace_id": "prod-core",
+      "query": "From what version to what version was the RedisPool cluster upgraded in PR #4251?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": ["sample_corpus/changelogs/04_pr_4251_redis_upgrade.md"],
+      "required_facts": ["upgraded from 7.0.12 to 7.2.4", "maxclients remained 250 per shard"],
+      "forbidden_claims": ["upgraded to Redis 8.0", "maxclients increased to 500"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-007",
+      "slice": "TIER_0_DIRECT",
+      "category": "direct_lookup",
+      "workspace_id": "prod-core",
+      "query": "What percentage reduction in backend PostgreSQL connection spikes was observed after migrating SessionStore in PR #4278?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": ["sample_corpus/changelogs/05_pr_4278_session_pooler.md"],
+      "required_facts": ["38% reduction", "migrated from direct port 5432 to PgBouncer port 6543"],
+      "forbidden_claims": ["prepared statement caching was enabled"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-008",
+      "slice": "TIER_0_DIRECT",
+      "category": "direct_lookup",
+      "workspace_id": "prod-core",
+      "query": "How many settlement jobs entered DEAD_LETTER during INC-2026-060 and how were they replayed?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": ["sample_corpus/incidents/05_inc_2026_060_ledger_dlq_spike.md"],
+      "required_facts": ["412 settlement jobs", "max_attempts = 3", "replayed via POST /api/v1/ingest/{jobId}/retry in batches of 5"],
+      "forbidden_claims": ["ledger records were duplicated during replay"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-009",
+      "slice": "TIER_0_DIRECT",
+      "category": "direct_lookup",
+      "workspace_id": "prod-core",
+      "query": "What SQL pattern resolved the SessionStore deadlock in INC-2026-055?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": ["sample_corpus/incidents/04_inc_2026_055_session_deadlock.md"],
+      "required_facts": ["SELECT ... FOR UPDATE SKIP LOCKED", "idempotent token rotation keyed by (user_id, device_id)"],
+      "forbidden_claims": ["deadlock was resolved by removing PgBouncer"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-010",
+      "slice": "TIER_0_DIRECT",
+      "category": "direct_lookup",
+      "workspace_id": "prod-core",
+      "query": "What preventive control was added after the expired TLS certificate outage in INC-2026-063?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": ["sample_corpus/incidents/06_inc_2026_063_tls_expiry.md"],
+      "required_facts": ["automated 14-day expiry alerting", "owned by Platform Reliability Team", "canary probe checks every 60 seconds"],
+      "forbidden_claims": ["TLS verification was disabled on partner webhooks"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-011",
+      "slice": "TIER_0_DIRECT",
+      "category": "direct_lookup",
+      "workspace_id": "prod-core",
+      "query": "Which API key role is permitted to call PATCH /api/v1/edges/{edgeId}?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": ["sample_corpus/policies/05_access_scope_rbac_policy.md"],
+      "required_facts": ["reviewer role only", "access_scope levels are public, internal, and restricted"],
+      "forbidden_claims": ["any user role key can invalidate graph edges"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-012",
+      "slice": "TIER_0_DIRECT",
+      "category": "direct_lookup",
+      "workspace_id": "prod-core",
+      "query": "What are the locked chunk size, overlap, and max upload size defined in RFC-014 v2?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": ["sample_corpus/policies/04_rfc_014_v2_locked_constants.md"],
+      "required_facts": ["500 tokens chunk size", "50 token overlap", "max 300 chunks per document", "10 MB max upload size"],
+      "forbidden_claims": ["800 tokens chunk size is currently active", "100 token overlap is currently active"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-013",
+      "slice": "TIER_1_RERANKED",
+      "category": "multi_doc_synthesis",
+      "workspace_id": "prod-core",
+      "query": "Explain why INC-2026-041 caused OrderGateway 503 errors, linking the client package bump to the AuthService RedisPool exhaustion.",
+      "expected_tier": "TIER_1_RERANKED",
+      "expected_source_uris": [
+        "sample_corpus/architecture/01_platform_topology.md",
+        "sample_corpus/changelogs/01_pr_4182_cache_client_bump.md",
+        "sample_corpus/incidents/01_inc_2026_041_redis_exhaustion.md"
+      ],
+      "required_facts": [
+        "PR #4182 bumped veridex-cache-client from 2.9.4 to 3.1.0",
+        "close_on_timeout default changed from true to false",
+        "half-open sockets leaked back into RedisPool exhausting 250/250 clients",
+        "AuthService failure propagated to OrderGateway causing 24% 503s on /v2/orders/capture"
+      ],
+      "forbidden_claims": ["INC-2026-041 was caused by a PgBouncer deadlock"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-014",
+      "slice": "TIER_1_RERANKED",
+      "category": "multi_doc_synthesis",
+      "workspace_id": "prod-core",
+      "query": "How did PR #4209 lead to INC-2026-048, and how did the concurrency change conflict with PgBouncer topology limits?",
+      "expected_tier": "TIER_1_RERANKED",
+      "expected_source_uris": [
+        "sample_corpus/architecture/05_pgbouncer_topology.md",
+        "sample_corpus/changelogs/02_pr_4209_payments_concurrency.md",
+        "sample_corpus/incidents/02_inc_2026_048_pgbouncer_saturation.md"
+      ],
+      "required_facts": [
+        "PR #4209 raised PaymentsAPI worker threads from 16 to 32",
+        "PgBouncer default_pool_size remained 20 with reserve_pool_size 5",
+        "wait times hit 2450ms near the 2500ms statement_timeout",
+        "rolling back PAYMENTS_WORKER_THREADS to 16 drained the queue"
+      ],
+      "forbidden_claims": ["PgBouncer pool size was increased to 64 in PR #4209"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-015",
+      "slice": "TIER_1_RERANKED",
+      "category": "multi_doc_synthesis",
+      "workspace_id": "prod-core",
+      "query": "Which services are impacted if RedisPool degrades, and how did INC-2026-052 demonstrate that blast radius?",
+      "expected_tier": "TIER_1_RERANKED",
+      "expected_source_uris": [
+        "sample_corpus/architecture/04_redis_pool.md",
+        "sample_corpus/changelogs/03_pr_4233_gateway_timeouts.md",
+        "sample_corpus/incidents/03_inc_2026_052_feature_flags_timeout.md"
+      ],
+      "required_facts": [
+        "AuthService, OrderGateway, and FeatureFlags all depend on RedisPool",
+        "uncached FeatureFlags evaluations saturated shard 2 shared with AuthService",
+        "140ms tail latency tripped the 120ms AuthService gRPC deadline"
+      ],
+      "forbidden_claims": ["FeatureFlags uses a completely separate database cluster from RedisPool"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-016",
+      "slice": "TIER_1_RERANKED",
+      "category": "multi_doc_synthesis",
+      "workspace_id": "prod-core",
+      "query": "Compare the PaymentsAPI monthly budget before and after PR #4299, and confirm its current hosting status.",
+      "expected_tier": "TIER_1_RERANKED",
+      "expected_source_uris": [
+        "sample_corpus/architecture/03_payments_api.md",
+        "sample_corpus/changelogs/06_pr_4299_payments_budget.md"
+      ],
+      "required_facts": [
+        "prior budget was $42,000/month effective 2026-01-01",
+        "PR #4299 superseded it with $55,000/month",
+        "eks-us-east-2 migration was deferred until Q2"
+      ],
+      "forbidden_claims": ["PaymentsAPI was already migrated to eks-us-east-2"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-017",
+      "slice": "TIER_1_RERANKED",
+      "category": "multi_doc_synthesis",
+      "workspace_id": "prod-core",
+      "query": "How did AuthService ownership and Friday deployment rules change between the Monday draft and the Friday policy update?",
+      "expected_tier": "TIER_1_RERANKED",
+      "expected_source_uris": [
+        "sample_corpus/policies/01_policy_monday_deploy_freeze.md",
+        "sample_corpus/policies/02_policy_friday_override.md"
+      ],
+      "required_facts": [
+        "Monday draft assigned AuthService OWNED_BY Identity Team",
+        "Friday policy superseded Monday draft and assigned AuthService OWNED_BY Security Engineering Team",
+        "Friday deploys require two reviewer approvals and rollback under 10 minutes"
+      ],
+      "forbidden_claims": ["Identity Team remains the current owner after 2026-03-06"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-018",
+      "slice": "TIER_1_RERANKED",
+      "category": "multi_doc_synthesis",
+      "workspace_id": "prod-core",
+      "query": "Summarize every constant that changed when RFC-014 v2 superseded RFC-014 v1.",
+      "expected_tier": "TIER_1_RERANKED",
+      "expected_source_uris": [
+        "sample_corpus/policies/03_rfc_014_v1_baseline.md",
+        "sample_corpus/policies/04_rfc_014_v2_locked_constants.md"
+      ],
+      "required_facts": [
+        "chunk size reduced from 800/100 to 500/50 tokens",
+        "DB statement timeout reduced from 5000ms to 2500ms",
+        "max graph traversal depth reduced from 5 hops to 3 hops"
+      ],
+      "forbidden_claims": ["5000ms DB statement timeout is still locked in v2"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-019",
+      "slice": "TIER_1_RERANKED",
+      "category": "multi_doc_synthesis",
+      "workspace_id": "prod-core",
+      "query": "Align OrderGateway's cascading timeout chain with the locked Veridex v3.1 reliability limits in RFC-014 v2.",
+      "expected_tier": "TIER_1_RERANKED",
+      "expected_source_uris": [
+        "sample_corpus/architecture/06_order_gateway.md",
+        "sample_corpus/policies/04_rfc_014_v2_locked_constants.md"
+      ],
+      "required_facts": [
+        "UI 30s -> Gateway 25s -> Worker 20s -> LLM 10s -> DB 2.5s (2500ms)",
+        "graph guardrails enforce depth <= 3, fan-out <= 10, MAX_STEPS = 5"
+      ],
+      "forbidden_claims": ["Gateway timeout is 60 seconds"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-020",
+      "slice": "TIER_1_RERANKED",
+      "category": "multi_doc_synthesis",
+      "workspace_id": "prod-core",
+      "query": "What is the connection between PR #4278's SessionStore migration and INC-2026-055?",
+      "expected_tier": "TIER_1_RERANKED",
+      "expected_source_uris": [
+        "sample_corpus/changelogs/05_pr_4278_session_pooler.md",
+        "sample_corpus/incidents/04_inc_2026_055_session_deadlock.md"
+      ],
+      "required_facts": [
+        "PR #4278 moved SessionStore to PgBouncer port 6543",
+        "higher effective request throughput exposed row-level lock contention in INC-2026-055",
+        "resolved via SELECT ... FOR UPDATE SKIP LOCKED"
+      ],
+      "forbidden_claims": ["SessionStore never migrated off port 5432"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-021",
+      "slice": "TIER_1_RERANKED",
+      "category": "multi_doc_synthesis",
+      "workspace_id": "prod-core",
+      "query": "Which services consume PgBouncer, and what rules govern prepared statements and query duration for all consumers?",
+      "expected_tier": "TIER_1_RERANKED",
+      "expected_source_uris": [
+        "sample_corpus/architecture/03_payments_api.md",
+        "sample_corpus/architecture/05_pgbouncer_topology.md",
+        "sample_corpus/changelogs/05_pr_4278_session_pooler.md"
+      ],
+      "required_facts": [
+        "PaymentsAPI, SessionStore, and LedgerWorker consume PgBouncer",
+        "prepared statements are disabled in transaction pooling mode",
+        "queries must not hold a PgBouncer server slot longer than 2500ms"
+      ],
+      "forbidden_claims": ["long-running analytics queries should use the primary PgBouncer slot"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-022",
+      "slice": "TIER_1_RERANKED",
+      "category": "multi_doc_synthesis",
+      "workspace_id": "prod-core",
+      "query": "Trace the dependency path from OrderGateway down to PgBouncer and identify which teams own each service along the path.",
+      "expected_tier": "TIER_1_RERANKED",
+      "expected_source_uris": [
+        "sample_corpus/architecture/01_platform_topology.md",
+        "sample_corpus/architecture/03_payments_api.md",
+        "sample_corpus/architecture/06_order_gateway.md",
+        "sample_corpus/policies/02_policy_friday_override.md"
+      ],
+      "required_facts": [
+        "OrderGateway (Edge Platform Team) depends on PaymentsAPI (Payments Core Team) and AuthService",
+        "PaymentsAPI depends on PgBouncer",
+        "AuthService depends on SessionStore/PgBouncer and is owned by Security Engineering Team after Friday update"
+      ],
+      "forbidden_claims": ["OrderGateway connects directly to PgBouncer without PaymentsAPI or AuthService"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-023",
+      "slice": "TIER_1_RERANKED",
+      "category": "multi_doc_synthesis",
+      "workspace_id": "prod-core",
+      "query": "How does AuthService handle a RedisPool outage for restricted-scope requests, and how does that align with the RBAC policy?",
+      "expected_tier": "TIER_1_RERANKED",
+      "expected_source_uris": [
+        "sample_corpus/architecture/02_auth_service.md",
+        "sample_corpus/policies/05_access_scope_rbac_policy.md"
+      ],
+      "required_facts": [
+        "AuthService fails closed for privileged restricted scopes and returns HTTP 503",
+        "emits auth.redis.degraded telemetry",
+        "workspace isolation and access_scope enforcement remain mandatory with zero secret logging"
+      ],
+      "forbidden_claims": ["AuthService fails open for restricted requests during a RedisPool outage"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "DS-024",
+      "slice": "TIER_1_RERANKED",
+      "category": "multi_doc_synthesis",
+      "workspace_id": "prod-core",
+      "query": "Summarize the two separate SEV-1/SEV-2 incidents affecting RedisPool clients and what architectural change prevents recurrence.",
+      "expected_tier": "TIER_1_RERANKED",
+      "expected_source_uris": [
+        "sample_corpus/incidents/01_inc_2026_041_redis_exhaustion.md",
+        "sample_corpus/incidents/03_inc_2026_052_feature_flags_timeout.md",
+        "sample_corpus/architecture/04_redis_pool.md"
+      ],
+      "required_facts": [
+        "INC-2026-041 was caused by veridex-cache-client 3.1.0 leaving half-open sockets open (fixed with close_on_timeout = true)",
+        "INC-2026-052 was caused by FeatureFlags sharing RedisPool shard 2 with AuthService",
+        "isolating FeatureFlags onto a dedicated cache cluster with 10s local TTL reduces shared blast radius"
+      ],
+      "forbidden_claims": ["INC-2026-041 and INC-2026-052 were both caused by expired TLS certificates"],
+      "expected_status": "completed"
+    }
+  ]
+}
