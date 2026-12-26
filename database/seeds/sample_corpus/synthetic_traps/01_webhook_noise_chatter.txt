@@ -1,0 +1,18 @@
+# Synthetic Trap 01: Webhook Noise & Duplicate Healthcheck Storm
+
+- event_timestamp: 2026-03-10T08:00:00Z
+- access_scope: restricted
+- trap_type: signal_triage
+
+## Low-Signal Lines
+
+LGTM
+ok
++1
+Healthcheck 200 OK
+Healthcheck 200 OK
+Healthcheck 200 OK
+Healthcheck 200 OK
+Healthcheck 200 OK
+Healthcheck 200 OK
+Real alert: PaymentsAPI p95 latency crossed 900ms on eks-us-east-1 due to PgBouncer queue wait saturation.

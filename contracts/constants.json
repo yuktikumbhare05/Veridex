@@ -1,0 +1,216 @@
+{
+  "version": "3.1.0",
+  "chunking": {
+    "chunk_size_tokens": 500,
+    "chunk_overlap_tokens": 50,
+    "max_chunks_per_document": 300
+  },
+  "upload": {
+    "max_file_size_bytes": 10485760,
+    "max_file_size_mb": 10,
+    "required_extensions": [".md", ".txt", ".json"],
+    "optional_extensions": [".pdf"],
+    "allowed_extensions": [".md", ".txt", ".json", ".pdf"],
+    "allowed_mime_types": [
+      "text/markdown",
+      "text/x-markdown",
+      "text/plain",
+      "application/json",
+      "application/pdf"
+    ]
+  },
+  "embeddings": {
+    "dimensions": 768,
+    "primary_model": "text-embedding-004",
+    "local_fallback_model": "nomic-embed-text",
+    "distance_metric": "cosine"
+  },
+  "retrieval": {
+    "rrf_k": 60,
+    "neighbor_expansion_window": 1,
+    "default_limit": 10,
+    "max_limit": 50,
+    "access_scopes": ["public", "internal", "restricted"]
+  },
+  "entity_resolution": {
+    "pg_trgm_threshold": 0.85,
+    "cosine_threshold": 0.90,
+    "entity_types": [
+      "service",
+      "package",
+      "person_team",
+      "configuration",
+      "incident",
+      "document_concept"
+    ]
+  },
+  "relations": {
+    "single_cardinality": [
+      "HOSTED_ON",
+      "CURRENT_VERSION",
+      "HAS_BUDGET",
+      "OWNED_BY"
+    ],
+    "multi_cardinality": [
+      "DEPENDS_ON",
+      "MODIFIED_BY",
+      "CAUSED"
+    ],
+    "override": [
+      "SUPERSEDES"
+    ],
+    "all": [
+      "HOSTED_ON",
+      "CURRENT_VERSION",
+      "HAS_BUDGET",
+      "OWNED_BY",
+      "DEPENDS_ON",
+      "MODIFIED_BY",
+      "CAUSED",
+      "SUPERSEDES"
+    ],
+    "cardinality_map": {
+      "HOSTED_ON": "SINGLE",
+      "CURRENT_VERSION": "SINGLE",
+      "HAS_BUDGET": "SINGLE",
+      "OWNED_BY": "SINGLE",
+      "DEPENDS_ON": "MULTI",
+      "MODIFIED_BY": "MULTI",
+      "CAUSED": "MULTI",
+      "SUPERSEDES": "OVERRIDE"
+    },
+    "cardinalities": ["SINGLE", "MULTI", "OVERRIDE"],
+    "source_kinds": ["DOCUMENT_CHUNK", "HUMAN_VERIFIED"],
+    "temporal_confidence_levels": ["HIGH", "MEDIUM", "LOW"]
+  },
+  "ingestion": {
+    "bulk_batch_size_chunks": 5,
+    "max_attempts": 3,
+    "stages": [
+      "PENDING",
+      "PARSED",
+      "CHUNKED",
+      "EMBEDDED",
+      "GRAPH_EXTRACTED",
+      "READY",
+      "DEAD_LETTER"
+    ],
+    "document_statuses": [
+      "PENDING",
+      "PROCESSING",
+      "READY",
+      "FAILED",
+      "DEAD_LETTER",
+      "DELETED"
+    ],
+    "signal_triage_min_chars": 20,
+    "signal_triage_drop_exact": [
+      "lgtm",
+      "ok",
+      "ack",
+      "thanks",
+      "thank you",
+      "+1",
+      "approved",
+      "ping",
+      "pong",
+      "nice",
+      "sgtm"
+    ]
+  },
+  "database": {
+    "engine": "postgresql",
+    "min_version": 16,
+    "required_extensions": ["vector", "pg_trgm"],
+    "pool_max": 5,
+    "pooler_port": 6543,
+    "statement_timeout_ms": 2500,
+    "tables": [
+      "workspaces",
+      "api_keys",
+      "documents",
+      "chunks",
+      "entities",
+      "entity_merges",
+      "edges",
+      "ingestion_jobs",
+      "cases",
+      "case_pins",
+      "case_messages",
+      "query_traces",
+      "evaluation_runs",
+      "extraction_cache"
+    ]
+  },
+  "graph_and_agent": {
+    "max_depth": 3,
+    "max_fan_out": 10,
+    "max_steps": 5,
+    "failure_outcomes": [
+      "insufficient_evidence",
+      "timeout",
+      "budget_exceeded",
+      "partial_result"
+    ],
+    "done_statuses": [
+      "completed",
+      "insufficient_evidence",
+      "partial_result",
+      "timeout",
+      "budget_exceeded"
+    ],
+    "query_tiers": [
+      "TIER_0_DIRECT",
+      "TIER_1_RERANKED",
+      "TIER_2_AGENTIC"
+    ]
+  },
+  "timeouts_ms": {
+    "ui": 30000,
+    "gateway": 25000,
+    "worker": 20000,
+    "llm": 10000,
+    "db": 2500
+  },
+  "auth": {
+    "api_key_header": "X-API-Key",
+    "internal_token_header": "X-Internal-Service-Token",
+    "roles": ["user", "reviewer"],
+    "hash_algorithm": "sha256"
+  },
+  "sse": {
+    "headers": {
+      "Content-Type": "text/event-stream",
+      "X-Accel-Buffering": "no",
+      "Cache-Control": "no-cache",
+      "Connection": "keep-alive"
+    },
+    "event_types": [
+      "status",
+      "token",
+      "citation",
+      "warning",
+      "done"
+    ],
+    "status_phases": [
+      "routing",
+      "retrieving",
+      "graph_hop",
+      "verifying"
+    ],
+    "citation_types": [
+      "chunk",
+      "edge"
+    ],
+    "warning_codes": [
+      "CONFLICTING_EDGE",
+      "DEGRADED_MODE",
+      "LOW_TEMPORAL_CONFIDENCE"
+    ]
+  },
+  "slas": {
+    "tier_0_1_warm_p95_ms": 1500,
+    "tier_2_warm_p95_ms": 8000,
+    "min_citation_validity": 0.98
+  }
+}

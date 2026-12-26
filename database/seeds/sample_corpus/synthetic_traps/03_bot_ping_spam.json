@@ -1,0 +1,12 @@
+{
+  "title": "Synthetic Trap 03: Bot Ping Spam Webhook Payload",
+  "event_timestamp": "2026-03-10T08:30:00Z",
+  "access_scope": "restricted",
+  "trap_type": "short_bot_ping",
+  "events": [
+    { "author": "ci-bot", "message": "LGTM" },
+    { "author": "deploy-bot", "message": "ping" },
+    { "author": "review-bot", "message": "sgtm" },
+    { "author": "health-bot", "message": "ok" }
+  ]
+}

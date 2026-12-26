@@ -1,0 +1,423 @@
+openapi: 3.1.0
+info:
+  title: Veridex Internal Gateway-to-Worker API
+  version: 3.1.0
+  description: >
+    Internal contract between the Veridex Express Gateway (Member 1) and the
+    FastAPI Worker (Member 2). Every endpoint mandates the
+    X-Internal-Service-Token header. Cascading timeouts: Gateway 25s -> Worker 20s
+    -> LLM 10s -> DB 2.5s.
+servers:
+  - url: http://localhost:8000
+    description: Local FastAPI Worker
+security:
+  - InternalServiceToken: []
+
+paths:
+  /internal/ingest/enqueue:
+    post:
+      operationId: enqueueIngestJob
+      summary: Enqueue a persisted ingestion job for asynchronous parsing, chunking, embedding, and graph extraction
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnqueueIngestRequest'
+      responses:
+        '202':
+          description: Job accepted for worker execution
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnqueueIngestResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /internal/ingest/retry/{jobId}:
+    post:
+      operationId: retryIngestJob
+      summary: Retry a DEAD_LETTER or FAILED ingestion job from its last safe stage
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetryIngestRequest'
+      responses:
+        '202':
+          description: Retry scheduled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnqueueIngestResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /internal/query/execute:
+    post:
+      operationId: executeQuery
+      summary: Execute a routed Veridex query (Tier 0/1/2) returning JSON or typed SSE stream
+      parameters:
+        - name: Accept
+          in: header
+          required: false
+          description: Use `text/event-stream` for streaming SSE events conforming to `sse-events.schema.json`.
+          schema:
+            type: string
+            enum: ['application/json', 'text/event-stream']
+            default: 'application/json'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InternalQueryRequest'
+      responses:
+        '200':
+          description: Query response as JSON or typed SSE event stream
+          headers:
+            X-Accel-Buffering:
+              schema:
+                type: string
+                const: 'no'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-cache
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalQueryResponse'
+            text/event-stream:
+              schema:
+                type: string
+                description: >
+                  SSE frames matching contracts/sse-events.schema.json
+                  (events: status, token, citation, warning, done).
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+
+  /internal/eval/replay:
+    post:
+      operationId: replayEvaluation
+      summary: Execute a deterministic evaluation dataset replay and persist results into evaluation_runs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvalReplayRequest'
+      responses:
+        '202':
+          description: Evaluation replay accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvalReplayResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /internal/health:
+    get:
+      operationId: getInternalHealth
+      summary: Worker liveness and downstream dependency status (zero secrets)
+      responses:
+        '200':
+          description: Worker health report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalHealthResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Worker degraded or unreachable dependency
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalHealthResponse'
+
+components:
+  securitySchemes:
+    InternalServiceToken:
+      type: apiKey
+      in: header
+      name: X-Internal-Service-Token
+      description: Shared secret token sent by Express Gateway on every request to FastAPI Worker.
+
+  responses:
+    BadRequest:
+      description: Invalid internal request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InternalError'
+    Unauthorized:
+      description: Missing or invalid X-Internal-Service-Token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InternalError'
+    NotFound:
+      description: Referenced job, document, or entity not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InternalError'
+    Conflict:
+      description: Job is not in a retryable state
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InternalError'
+    UnprocessableEntity:
+      description: Payload failed validation
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InternalError'
+    InternalServerError:
+      description: Unexpected worker error (sanitized, no stack trace)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InternalError'
+    GatewayTimeout:
+      description: Worker exceeded 20000ms budget or LLM exceeded 10000ms budget
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InternalError'
+
+  schemas:
+    InternalError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, request_id]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
+            details: { type: object }
+
+    AccessScope:
+      type: string
+      enum: [public, internal, restricted]
+
+    QueryTier:
+      type: string
+      enum: [TIER_0_DIRECT, TIER_1_RERANKED, TIER_2_AGENTIC]
+
+    DoneStatus:
+      type: string
+      enum:
+        - completed
+        - insufficient_evidence
+        - partial_result
+        - timeout
+        - budget_exceeded
+
+    EnqueueIngestRequest:
+      type: object
+      additionalProperties: false
+      required: [job_id, workspace_id, document_id, source_uri, content_hash, access_scope, raw_content]
+      properties:
+        job_id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        source_uri: { type: string, minLength: 1 }
+        title: { type: ['string', 'null'] }
+        content_type: { type: string, default: 'text/markdown' }
+        content_hash: { type: string, minLength: 64, maxLength: 64 }
+        access_scope: { $ref: '#/components/schemas/AccessScope' }
+        event_timestamp: { type: ['string', 'null'], format: date-time }
+        raw_content: { type: string, minLength: 1 }
+        metadata: { type: object }
+        request_id: { type: string }
+
+    RetryIngestRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        workspace_id: { type: string, format: uuid }
+        force_from_stage:
+          type: ['string', 'null']
+          enum: [PENDING, PARSED, CHUNKED, EMBEDDED, GRAPH_EXTRACTED, null]
+        request_id: { type: string }
+
+    EnqueueIngestResponse:
+      type: object
+      additionalProperties: false
+      required: [job_id, status, stage]
+      properties:
+        job_id: { type: string, format: uuid }
+        status: { type: string }
+        stage:
+          type: string
+          enum: [PENDING, PARSED, CHUNKED, EMBEDDED, GRAPH_EXTRACTED, READY, DEAD_LETTER]
+        accepted_at: { type: string, format: date-time }
+
+    InternalQueryRequest:
+      type: object
+      additionalProperties: false
+      required: [trace_id, workspace_id, allowed_scopes, query]
+      properties:
+        trace_id: { type: string, format: uuid }
+        request_id: { type: string }
+        workspace_id: { type: string, format: uuid }
+        allowed_scopes:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/AccessScope' }
+        query: { type: string, minLength: 1, maxLength: 4000 }
+        case_id: { type: ['string', 'null'], format: uuid }
+        as_of: { type: ['string', 'null'], format: date-time }
+        tier_override:
+          type: ['string', 'null']
+          enum: [TIER_0_DIRECT, TIER_1_RERANKED, TIER_2_AGENTIC, null]
+        stream: { type: boolean, default: false }
+        max_steps: { type: integer, minimum: 1, maximum: 5, default: 5 }
+        timeout_ms: { type: integer, minimum: 1000, maximum: 20000, default: 20000 }
+
+    InternalCitation:
+      type: object
+      additionalProperties: false
+      required: [type, id, verified]
+      properties:
+        type: { type: string, enum: [chunk, edge] }
+        id: { type: string, format: uuid }
+        verified: { type: boolean }
+        document_id: { type: string, format: uuid }
+        source_uri: { type: string }
+        title: { type: string }
+        chunk_index: { type: integer, minimum: 0 }
+        relation_type: { type: string }
+        snippet: { type: string }
+        temporal_confidence: { type: string, enum: [HIGH, MEDIUM, LOW] }
+
+    InternalWarning:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [CONFLICTING_EDGE, DEGRADED_MODE, LOW_TEMPORAL_CONFIDENCE]
+        message: { type: string }
+        details: { type: object }
+
+    InternalQueryResponse:
+      type: object
+      additionalProperties: false
+      required: [trace_id, status, answer, citations, warnings, tier, latency_ms]
+      properties:
+        trace_id: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/DoneStatus' }
+        answer: { type: string }
+        citations:
+          type: array
+          items: { $ref: '#/components/schemas/InternalCitation' }
+        warnings:
+          type: array
+          items: { $ref: '#/components/schemas/InternalWarning' }
+        tier: { $ref: '#/components/schemas/QueryTier' }
+        escalated_from_tier:
+          oneOf:
+            - { $ref: '#/components/schemas/QueryTier' }
+            - { type: 'null' }
+        citations_valid: { type: boolean }
+        verification_verdict: { type: ['string', 'null'] }
+        steps:
+          type: array
+          items: { type: object }
+        resolved_entities:
+          type: array
+          items: { type: object }
+        prompt_version: { type: string }
+        model_name: { type: string }
+        token_usage:
+          type: object
+          additionalProperties: false
+          required: [prompt_tokens, completion_tokens, total_tokens]
+          properties:
+            prompt_tokens: { type: integer, minimum: 0 }
+            completion_tokens: { type: integer, minimum: 0 }
+            total_tokens: { type: integer, minimum: 0 }
+        latency_ms: { type: number, minimum: 0 }
+
+    EvalReplayRequest:
+      type: object
+      additionalProperties: false
+      required: [workspace_id, dataset_name]
+      properties:
+        workspace_id: { type: string, format: uuid }
+        dataset_name: { type: string, minLength: 1 }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        tier_override:
+          type: ['string', 'null']
+          enum: [TIER_0_DIRECT, TIER_1_RERANKED, TIER_2_AGENTIC, null]
+        request_id: { type: string }
+
+    EvalReplayResponse:
+      type: object
+      additionalProperties: false
+      required: [run_id, status, dataset_name]
+      properties:
+        run_id: { type: string, format: uuid }
+        status: { type: string, enum: [PENDING, RUNNING, COMPLETED, FAILED] }
+        dataset_name: { type: string }
+        started_at: { type: string, format: date-time }
+
+    InternalHealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status, worker, database, llm, embedding_model]
+      properties:
+        status: { type: string, enum: [ok, degraded, error] }
+        worker: { type: string, enum: [ok, degraded, error] }
+        database: { type: string, enum: [ok, degraded, error] }
+        llm: { type: string, enum: [ok, degraded, unavailable] }
+        embedding_model: { type: string }
+        queue_depth: { type: integer, minimum: 0 }
+        uptime_seconds: { type: number, minimum: 0 }
