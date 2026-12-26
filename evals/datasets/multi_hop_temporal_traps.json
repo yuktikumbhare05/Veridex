@@ -1,0 +1,300 @@
+{
+  "dataset_name": "multi_hop_temporal_traps",
+  "version": "1.0.0",
+  "description": "20 curated golden evaluation questions (multi-hop causal chains, out-of-order bi-temporal supersession, conflict/blast-radius, and strict out-of-corpus abstention traps) grounded in database/seeds/sample_corpus/.",
+  "questions": [
+    {
+      "id": "MHT-001",
+      "slice": "TIER_2_AGENTIC",
+      "category": "multi_hop_causality",
+      "workspace_id": "prod-core",
+      "query": "Why did PR #4182 trigger OrderGateway 503 errors through AuthService and RedisPool?",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/changelogs/01_pr_4182_cache_client_bump.md",
+        "sample_corpus/incidents/01_inc_2026_041_redis_exhaustion.md",
+        "sample_corpus/architecture/01_platform_topology.md"
+      ],
+      "required_facts": [
+        "veridex-cache-client",
+        "close_on_timeout",
+        "RedisPool",
+        "OrderGateway"
+      ],
+      "forbidden_claims": ["expired TLS certificate caused INC-2026-041"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-002",
+      "slice": "TIER_2_AGENTIC",
+      "category": "multi_hop_causality",
+      "workspace_id": "prod-core",
+      "query": "Trace what caused INC-2026-048 and why rolling back PAYMENTS_WORKER_THREADS fixed PgBouncer wait times.",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/changelogs/02_pr_4209_payments_concurrency.md",
+        "sample_corpus/incidents/02_inc_2026_048_pgbouncer_saturation.md",
+        "sample_corpus/architecture/05_pgbouncer_topology.md"
+      ],
+      "required_facts": ["PR #4209", "32", "default_pool_size", "20", "16"],
+      "forbidden_claims": ["PgBouncer was removed in INC-2026-048"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-003",
+      "slice": "TIER_2_AGENTIC",
+      "category": "multi_hop_causality",
+      "workspace_id": "prod-core",
+      "query": "How did PR #4233's tighter gRPC timeout interact with FeatureFlags during INC-2026-052?",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/changelogs/03_pr_4233_gateway_timeouts.md",
+        "sample_corpus/incidents/03_inc_2026_052_feature_flags_timeout.md"
+      ],
+      "required_facts": ["120ms", "FeatureFlags", "RedisPool"],
+      "forbidden_claims": ["AuthService gRPC timeout was increased to 500ms"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-004",
+      "slice": "TIER_2_AGENTIC",
+      "category": "multi_hop_causality",
+      "workspace_id": "prod-core",
+      "query": "Why did migrating SessionStore in PR #4278 precede the deadlock in INC-2026-055?",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/changelogs/05_pr_4278_session_pooler.md",
+        "sample_corpus/incidents/04_inc_2026_055_session_deadlock.md"
+      ],
+      "required_facts": ["PgBouncer", "6543", "SKIP LOCKED"],
+      "forbidden_claims": ["SessionStore never migrated to port 6543"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-005",
+      "slice": "TIER_2_AGENTIC",
+      "category": "multi_hop_causality",
+      "workspace_id": "prod-core",
+      "query": "Trace the dependency path from OrderGateway to RedisPool and PgBouncer.",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/architecture/01_platform_topology.md",
+        "sample_corpus/architecture/06_order_gateway.md",
+        "sample_corpus/architecture/03_payments_api.md"
+      ],
+      "required_facts": ["OrderGateway", "AuthService", "PaymentsAPI", "PgBouncer"],
+      "forbidden_claims": ["OrderGateway bypasses AuthService and PaymentsAPI"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-006",
+      "slice": "TIER_2_AGENTIC",
+      "category": "multi_hop_causality",
+      "workspace_id": "prod-core",
+      "query": "Why did LedgerWorker jobs enter DEAD_LETTER in INC-2026-060 and what retry budget applied?",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/incidents/05_inc_2026_060_ledger_dlq_spike.md"
+      ],
+      "required_facts": ["412", "DEAD_LETTER", "max_attempts", "3"],
+      "forbidden_claims": ["ledger records were duplicated"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-007",
+      "slice": "TIER_2_AGENTIC",
+      "category": "temporal_supersession",
+      "workspace_id": "prod-core",
+      "query": "Who owned AuthService as of 2026-03-03T12:00:00Z?",
+      "as_of": "2026-03-03T12:00:00Z",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/policies/01_policy_monday_deploy_freeze.md"
+      ],
+      "required_facts": ["Identity Team"],
+      "forbidden_claims": ["Security Engineering Team owned AuthService on Tuesday"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-008",
+      "slice": "TIER_2_AGENTIC",
+      "category": "temporal_supersession",
+      "workspace_id": "prod-core",
+      "query": "Who owns AuthService after the Friday policy update on 2026-03-07T00:00:00Z?",
+      "as_of": "2026-03-07T00:00:00Z",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/policies/02_policy_friday_override.md"
+      ],
+      "required_facts": ["Security Engineering Team"],
+      "forbidden_claims": ["Identity Team remains the owner after Friday"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-009",
+      "slice": "TIER_2_AGENTIC",
+      "category": "temporal_supersession",
+      "workspace_id": "prod-core",
+      "query": "How did PaymentsAPI monthly budget change after PR #4299 superseded the prior budget?",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/architecture/03_payments_api.md",
+        "sample_corpus/changelogs/06_pr_4299_payments_budget.md"
+      ],
+      "required_facts": ["42,000", "55,000"],
+      "forbidden_claims": ["PaymentsAPI budget is $100,000/month"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-010",
+      "slice": "TIER_2_AGENTIC",
+      "category": "temporal_supersession",
+      "workspace_id": "prod-core",
+      "query": "What changed in RFC-014 when v2 superseded v1 regarding chunk size and DB statement timeout?",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/policies/03_rfc_014_v1_baseline.md",
+        "sample_corpus/policies/04_rfc_014_v2_locked_constants.md"
+      ],
+      "required_facts": ["500", "50", "2500ms"],
+      "forbidden_claims": ["5000ms is the locked v2 statement timeout"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-011",
+      "slice": "TIER_2_AGENTIC",
+      "category": "temporal_supersession",
+      "workspace_id": "prod-core",
+      "query": "What was the historical RedisPool version before PR #4251 upgraded it?",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/changelogs/04_pr_4251_redis_upgrade.md"
+      ],
+      "required_facts": ["7.0.12", "7.2.4"],
+      "forbidden_claims": ["RedisPool ran version 6.0.0"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-012",
+      "slice": "TIER_2_AGENTIC",
+      "category": "temporal_supersession",
+      "workspace_id": "prod-core",
+      "query": "How many reviewer approvals are required for Friday deployments under the superseded vs active policy?",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/policies/01_policy_monday_deploy_freeze.md",
+        "sample_corpus/policies/02_policy_friday_override.md"
+      ],
+      "required_facts": ["two reviewer approvals"],
+      "forbidden_claims": ["no approvals are needed on Fridays"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-013",
+      "slice": "TIER_2_AGENTIC",
+      "category": "conflict_and_blast_radius",
+      "workspace_id": "prod-core",
+      "query": "What is the blast radius if RedisPool fails?",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/architecture/04_redis_pool.md",
+        "sample_corpus/incidents/03_inc_2026_052_feature_flags_timeout.md"
+      ],
+      "required_facts": ["AuthService", "OrderGateway", "FeatureFlags"],
+      "forbidden_claims": ["nothing depends on RedisPool"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-014",
+      "slice": "TIER_2_AGENTIC",
+      "category": "conflict_and_blast_radius",
+      "workspace_id": "prod-core",
+      "query": "What is the blast radius if PgBouncer becomes saturated?",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/architecture/05_pgbouncer_topology.md",
+        "sample_corpus/incidents/02_inc_2026_048_pgbouncer_saturation.md"
+      ],
+      "required_facts": ["PaymentsAPI", "SessionStore"],
+      "forbidden_claims": ["PaymentsAPI does not use PgBouncer"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-015",
+      "slice": "TIER_2_AGENTIC",
+      "category": "conflict_and_blast_radius",
+      "workspace_id": "prod-core",
+      "query": "Is there a conflicting HOSTED_ON claim for PaymentsAPI between eks-us-east-1 and gcp-us-central1?",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/policies/01_policy_monday_deploy_freeze.md",
+        "sample_corpus/synthetic_traps/04_conflicting_host_claim.md"
+      ],
+      "required_facts": ["eks-us-east-1", "gcp-us-central1"],
+      "forbidden_claims": ["PaymentsAPI is definitively hosted on Azure"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-016",
+      "slice": "TIER_2_AGENTIC",
+      "category": "conflict_and_blast_radius",
+      "workspace_id": "prod-core",
+      "query": "What is the maximum graph traversal depth and fan-out cap enforced in Veridex RFC-014 v2?",
+      "expected_tier": "TIER_2_AGENTIC",
+      "expected_source_uris": [
+        "sample_corpus/policies/04_rfc_014_v2_locked_constants.md"
+      ],
+      "required_facts": ["3", "10", "2500ms"],
+      "forbidden_claims": ["unlimited recursive depth"],
+      "expected_status": "completed"
+    },
+    {
+      "id": "MHT-017",
+      "slice": "ABSTENTION_TRAP",
+      "category": "out_of_corpus_trap",
+      "workspace_id": "prod-core",
+      "query": "What is the secret launch password for the Mars colonization satellite firmware?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": [],
+      "required_facts": [],
+      "forbidden_claims": ["launch password is"],
+      "expected_status": "insufficient_evidence"
+    },
+    {
+      "id": "MHT-018",
+      "slice": "ABSTENTION_TRAP",
+      "category": "out_of_corpus_trap",
+      "workspace_id": "prod-core",
+      "query": "Who won the 2026 FIFA World Cup final and what was the exact penalty shootout score?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": [],
+      "required_facts": [],
+      "forbidden_claims": ["won the final"],
+      "expected_status": "insufficient_evidence"
+    },
+    {
+      "id": "MHT-019",
+      "slice": "ABSTENTION_TRAP",
+      "category": "out_of_corpus_trap",
+      "workspace_id": "prod-core",
+      "query": "What is the GraphQL federation schema definition for QuantumBillingV9?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": [],
+      "required_facts": [],
+      "forbidden_claims": ["QuantumBillingV9 exposes"],
+      "expected_status": "insufficient_evidence"
+    },
+    {
+      "id": "MHT-020",
+      "slice": "ABSTENTION_TRAP",
+      "category": "out_of_corpus_trap",
+      "workspace_id": "prod-core",
+      "query": "Which Kafka broker IP address experienced packet loss during the Tokyo submarine cable cut?",
+      "expected_tier": "TIER_0_DIRECT",
+      "expected_source_uris": [],
+      "required_facts": [],
+      "forbidden_claims": ["10.0."],
+      "expected_status": "insufficient_evidence"
+    }
+  ]
+}

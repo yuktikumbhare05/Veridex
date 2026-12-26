@@ -94,6 +94,30 @@ function IngestionScreen({ Icon, search }) {
     archived: false,
   });
 
+  const pollJobStatus = (jobId, docId, docName) => {
+    if (!jobId) return;
+    let attempts = 0;
+    const timer = globalThis.setInterval(async () => {
+      attempts += 1;
+      try {
+        const job = await apiClient.get(`/ingest/${jobId}`);
+        const stage = job?.stage || job?.status || 'PENDING';
+        const stageIdx = Math.max(0, stages.indexOf(stage));
+        setTrackerDocument(docName);
+        setActiveStage(stage === 'READY' ? stages.length - 1 : stageIdx);
+        setTrackerStatus(job?.status || stage);
+        setDocuments((current) => current.map((doc) => (
+          doc.id === docId ? { ...doc, status: job?.status || stage } : doc
+        )));
+        if (['READY', 'FAILED', 'DEAD_LETTER'].includes(job?.status) || stage === 'READY' || attempts >= 20) {
+          globalThis.clearInterval(timer);
+        }
+      } catch {
+        if (attempts >= 5) globalThis.clearInterval(timer);
+      }
+    }, 1500);
+  };
+
   const queueSelectedFiles = async () => {
     if (!selectedFiles.length || isUploading) return;
     setIsUploading(true);
@@ -101,6 +125,7 @@ function IngestionScreen({ Icon, search }) {
     setNotification('');
 
     const uploadedDocs = [];
+    const droppedFiles = [];
     const failed = [];
 
     for (const { file } of selectedFiles) {
@@ -122,26 +147,41 @@ function IngestionScreen({ Icon, search }) {
 
       try {
         const result = await apiClient.post('/ingest', formData);
+        if (result?.dropped) {
+          droppedFiles.push(`${file.name} (${result.reason || 'noise filtered'})`);
+          continue;
+        }
         const stageIndex = result?.stage ? Math.max(0, stages.indexOf(result.stage)) : 0;
-        uploadedDocs.push(createDocument({
+        const createdDoc = createDocument({
           id: result?.document_id || undefined,
           name: title,
           type: getFileType(file.name),
           versionLabel: result?.version ? `v${result.version}` : version.trim() || 'v1.0',
           status: result?.status || 'Queued',
-        }));
+        });
+        uploadedDocs.push(createdDoc);
         setTrackerDocument(title);
         setActiveStage(stageIndex);
         setTrackerStatus(result?.stage || result?.status || 'PENDING');
+        pollJobStatus(result?.job_id, createdDoc.id, title);
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Upload failed.';
         failed.push(`${file.name}: ${message}`);
       }
     }
 
-    if (uploadedDocs.length) {
-      setDocuments((current) => [...uploadedDocs, ...current]);
-      setNotification(`${uploadedDocs.length} document${uploadedDocs.length === 1 ? '' : 's'} submitted to POST /api/v1/ingest.`);
+    if (uploadedDocs.length || droppedFiles.length) {
+      if (uploadedDocs.length) {
+        setDocuments((current) => [...uploadedDocs, ...current]);
+      }
+      const parts = [];
+      if (uploadedDocs.length) {
+        parts.push(`${uploadedDocs.length} document${uploadedDocs.length === 1 ? '' : 's'} submitted to POST /api/v1/ingest.`);
+      }
+      if (droppedFiles.length) {
+        parts.push(`Filtered by Signal Triage: ${droppedFiles.join(', ')}.`);
+      }
+      setNotification(parts.join(' '));
       setSelectedFiles([]);
       setDocumentName('');
     }
@@ -153,21 +193,61 @@ function IngestionScreen({ Icon, search }) {
     setIsUploading(false);
   };
 
-  const queuePastedText = () => {
-    if (!pasteContent.trim()) {
-      setValidationError('Add some text before queuing it for ingestion.');
+  const queuePastedText = async () => {
+    if (!pasteContent.trim() || isUploading) {
+      if (!pasteContent.trim()) {
+        setValidationError('Add some text before queuing it for ingestion.');
+      }
       return;
     }
-    const name = documentName.trim() || `${pasteType.toLowerCase().replaceAll(' ', '-')}-${Date.now()}.txt`;
-    const newDocument = createDocument({ name, type: 'Text' });
-    setDocuments((current) => [newDocument, ...current]);
-    setTrackerDocument(name);
-    setActiveStage(0);
-    setTrackerStatus('Queued');
-    setNotification('Pasted text added to the ingestion queue.');
-    setPasteContent('');
-    setDocumentName('');
+    setIsUploading(true);
     setValidationError('');
+    setNotification('');
+
+    const name = documentName.trim() || `${pasteType.toLowerCase().replaceAll(' ', '-')}-${Date.now()}.txt`;
+    const metadata = {};
+    if (metadataKey.trim() && metadataValue.trim()) {
+      metadata[metadataKey.trim()] = metadataValue.trim();
+    }
+    const parsedTags = tags.split(',').map((tag) => tag.trim()).filter(Boolean);
+    if (parsedTags.length) metadata.tags = parsedTags;
+
+    try {
+      const result = await apiClient.post('/ingest/paste', {
+        title: name,
+        source_uri: `paste://${name}`,
+        content: pasteContent,
+        content_type: 'text/markdown',
+        access_scope: 'internal',
+        metadata,
+      });
+
+      if (result?.dropped) {
+        setNotification(`Paste filtered by Signal Triage (${result.reason || 'low signal'}).`);
+        setPasteContent('');
+        return;
+      }
+
+      const newDocument = createDocument({
+        id: result?.document_id || undefined,
+        name,
+        type: 'Text',
+        versionLabel: result?.version ? `v${result.version}` : version.trim() || 'v1.0',
+        status: result?.status || 'PENDING',
+      });
+      setDocuments((current) => [newDocument, ...current]);
+      setTrackerDocument(name);
+      setActiveStage(result?.stage ? Math.max(0, stages.indexOf(result.stage)) : 0);
+      setTrackerStatus(result?.stage || result?.status || 'PENDING');
+      setNotification('Pasted text submitted to POST /api/v1/ingest/paste.');
+      setPasteContent('');
+      setDocumentName('');
+      pollJobStatus(result?.job_id, newDocument.id, name);
+    } catch (error) {
+      setValidationError(error instanceof Error ? error.message : 'Failed to ingest pasted text.');
+    } finally {
+      setIsUploading(false);
+    }
   };
 
   const updateDocumentVersion = () => {

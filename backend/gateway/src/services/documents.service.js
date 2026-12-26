@@ -151,10 +151,11 @@ export async function resetDeadLetterJobForRetry({ workspaceId, jobId }) {
       return { conflict: true, job };
     }
 
+    const resumeStage = job.stage && job.stage !== 'DEAD_LETTER' ? job.stage : 'PENDING';
     const updated = await client.query(
       `UPDATE ingestion_jobs
        SET status = 'PENDING',
-           stage = 'PENDING',
+           stage = $3,
            attempts = 0,
            error_code = NULL,
            last_error = NULL,
@@ -162,7 +163,7 @@ export async function resetDeadLetterJobForRetry({ workspaceId, jobId }) {
            completed_at = NULL
        WHERE job_id = $1 AND workspace_id = $2
        RETURNING job_id, document_id, status, stage, attempts, max_attempts`,
-      [jobId, workspaceId]
+      [jobId, workspaceId, resumeStage]
     );
 
     await client.query(

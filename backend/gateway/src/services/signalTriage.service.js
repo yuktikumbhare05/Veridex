@@ -29,6 +29,39 @@ const ACK_ONLY_PATTERN =
 
 const BOT_PING_PREFIX_PATTERN = /^(?:@?\w*bot\b|\[bot\]|build\s+started|ci\s+ping|heartbeat)\b/i;
 
+function isJsonBotSpam(text) {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return false;
+  }
+
+  let events = [];
+  if (Array.isArray(parsed)) {
+    events = parsed.filter((item) => item && typeof item === 'object');
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.events)) {
+    events = parsed.events.filter((item) => item && typeof item === 'object');
+  } else if (parsed && typeof parsed === 'object' && typeof parsed.message === 'string') {
+    events = [parsed];
+  } else {
+    return false;
+  }
+
+  if (events.length === 0) return false;
+  return events.every((evt) => {
+    const author = String(evt.author || evt.sender || evt.user || '').toLowerCase();
+    const msg = String(evt.message || evt.text || evt.body || '').trim();
+    const normMsg = msg.toLowerCase().replace(/[.!?]+$/g, '').trim();
+    const isBot = author.includes('bot') || BOT_PING_PREFIX_PATTERN.test(author);
+    const isNoiseMsg =
+      DROP_EXACT_SET.has(normMsg) || ACK_ONLY_PATTERN.test(msg) || msg.length < MIN_CHARS;
+    return isBot && isNoiseMsg;
+  });
+}
+
 /**
  * Strip leading ISO/syslog timestamps only for duplicate comparison so consecutive
  * repeated log lines with ticking timestamps still collapse cleanly.
@@ -112,6 +145,17 @@ export function triageSignal(rawInput) {
     return {
       dropped: true,
       reason: 'LOW_SIGNAL_ACK',
+      cleanedText: '',
+      collapsedLines: 0,
+      originalChars,
+      cleanedChars: 0,
+    };
+  }
+
+  if (isJsonBotSpam(trimmed)) {
+    return {
+      dropped: true,
+      reason: 'JSON_BOT_SPAM',
       cleanedText: '',
       collapsedLines: 0,
       originalChars,
