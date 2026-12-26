@@ -106,6 +106,33 @@ export async function* parseSseStream(body) {
         yield { event, data: parsed, ...(id !== undefined ? { id } : {}) };
       }
     }
+
+    const trailing = buffer.trim();
+    if (trailing) {
+      let event = 'message';
+      let id;
+      const dataLines = [];
+      for (const line of trailing.split(/\r?\n/)) {
+        if (line.startsWith(':')) continue;
+        const sepIdx = line.indexOf(':');
+        if (sepIdx === -1) continue;
+        const field = line.slice(0, sepIdx).trim();
+        const val = line.slice(sepIdx + 1).replace(/^ /, '');
+        if (field === 'event') event = val;
+        else if (field === 'id') id = val;
+        else if (field === 'data') dataLines.push(val);
+      }
+      if (dataLines.length > 0) {
+        const rawData = dataLines.join('\n');
+        let parsed = rawData;
+        try {
+          parsed = JSON.parse(rawData);
+        } catch {
+          // Leave raw string if non-JSON.
+        }
+        yield { event, data: parsed, ...(id !== undefined ? { id } : {}) };
+      }
+    }
   } finally {
     reader.releaseLock();
   }

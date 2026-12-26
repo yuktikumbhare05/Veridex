@@ -77,16 +77,33 @@ export async function ingestFile(req, res, next) {
     return next(new AppError(400, 'MISSING_FILE', 'Multipart field "file" is required.'));
   }
 
-  const rawContent = req.file.buffer.toString('utf8');
-  const triage = triageSignal(rawContent);
-  if (triage.dropped) {
-    return res.status(200).json({
-      dropped: true,
-      reason: triage.reason,
-      original_chars: triage.originalChars,
-      cleaned_chars: triage.cleanedChars,
-      collapsed_lines: triage.collapsedLines,
-    });
+  const ext = req.file.originalname.split('.').pop()?.toLowerCase();
+  const contentTypeMap = {
+    md: 'text/markdown',
+    txt: 'text/plain',
+    json: 'application/json',
+    pdf: 'application/pdf',
+  };
+  const isBinaryPdf = ext === 'pdf' || req.file.mimetype === 'application/pdf';
+
+  let contentForWorker;
+  let collapsedLines = 0;
+  if (isBinaryPdf) {
+    contentForWorker = req.file.buffer.toString('base64');
+  } else {
+    const rawContent = req.file.buffer.toString('utf8');
+    const triage = triageSignal(rawContent);
+    if (triage.dropped) {
+      return res.status(200).json({
+        dropped: true,
+        reason: triage.reason,
+        original_chars: triage.originalChars,
+        cleaned_chars: triage.cleanedChars,
+        collapsed_lines: triage.collapsedLines,
+      });
+    }
+    contentForWorker = triage.cleanedText;
+    collapsedLines = triage.collapsedLines;
   }
 
   let metadata;
@@ -96,25 +113,17 @@ export async function ingestFile(req, res, next) {
     return next(err);
   }
 
-  const ext = req.file.originalname.split('.').pop()?.toLowerCase();
-  const contentTypeMap = {
-    md: 'text/markdown',
-    txt: 'text/plain',
-    json: 'application/json',
-    pdf: 'application/pdf',
-  };
-
   return persistAndEnqueue(req, res, next, {
     sourceUri: req.body?.source_uri || `upload://${req.file.originalname}`,
     title: req.body?.title || req.file.originalname,
     contentType: contentTypeMap[ext] || req.file.mimetype || 'text/plain',
-    content: triage.cleanedText,
+    content: contentForWorker,
     accessScope: req.body?.access_scope || 'internal',
     eventTimestamp: req.body?.event_timestamp || null,
     metadata: {
       ...metadata,
       original_filename: req.file.originalname,
-      collapsed_lines: triage.collapsedLines,
+      collapsed_lines: collapsedLines,
     },
   });
 }

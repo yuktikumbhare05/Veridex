@@ -73,4 +73,17 @@ describe('signalTriage.service — Red-Line #6 Noise Triage', () => {
     expect(res.collapsedLines).toBe(0);
     expect(res.text).toBe(text);
   });
+
+  it('drops JSON bot-ping spam webhook payloads', () => {
+    const jsonSpam = JSON.stringify({
+      events: [
+        { author: 'ci-bot', message: 'LGTM' },
+        { author: 'deploy-bot', message: 'ping' },
+        { author: 'review-bot', message: 'sgtm' },
+      ],
+    });
+    const res = triageSignal(jsonSpam);
+    expect(res.dropped).toBe(true);
+    expect(res.reason).toBe('JSON_BOT_SPAM');
+  });
 });
