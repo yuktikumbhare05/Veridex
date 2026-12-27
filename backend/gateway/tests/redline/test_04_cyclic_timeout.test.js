@@ -4,6 +4,11 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 
 const DB_URL = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL || '';
 const HAS_DB = DB_URL.length > 0 && !DB_URL.includes('veridex_test');
+const DB_SSL_RAW = (process.env.DB_SSL || '').trim().toLowerCase();
+const USE_SSL =
+  ['true', '1', 'yes', 'on'].includes(DB_SSL_RAW) ||
+  (DB_SSL_RAW !== 'false' &&
+    /supabase\.(co|com)|neon\.tech|render\.com|amazonaws\.com|sslmode=require/i.test(DB_URL));
 
 /**
  * CI Red-Line #4 — Cyclic Graph Termination & 2500ms Timeout
@@ -17,7 +22,11 @@ describe.skipIf(!HAS_DB)('CI Red-Line #4: Cyclic Graph Timeout (live PostgreSQL)
   let entityB;
 
   beforeAll(async () => {
-    pool = new pg.Pool({ connectionString: DB_URL, max: 2 });
+    pool = new pg.Pool({
+      connectionString: DB_URL,
+      max: 2,
+      ssl: USE_SSL ? { rejectUnauthorized: false } : undefined,
+    });
     const ws = await pool.query(
       `INSERT INTO workspaces (name) VALUES ($1) RETURNING id`,
       [`redline-cycle-${randomUUID().slice(0, 8)}`]
@@ -51,10 +60,13 @@ describe.skipIf(!HAS_DB)('CI Red-Line #4: Cyclic Graph Timeout (live PostgreSQL)
   });
 
   afterAll(async () => {
-    if (pool && workspaceId) {
-      await pool.query(`DELETE FROM workspaces WHERE id = $1`, [workspaceId]);
+    try {
+      if (pool && workspaceId) {
+        await pool.query(`DELETE FROM workspaces WHERE id = $1`, [workspaceId]);
+      }
+    } finally {
+      if (pool) await pool.end();
     }
-    if (pool) await pool.end();
   });
 
   it('terminates A -> B -> A cycle in traverse_temporal_graph in < 2500ms', async () => {
