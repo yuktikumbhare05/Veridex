@@ -58,6 +58,8 @@ async def _background_poll_loop(app: FastAPI, stop_event: asyncio.Event) -> None
     store: Any = app.state.store
     while not stop_event.is_set():
         try:
+            if getattr(store, "pool", "ok") is None:
+                await store.connect()
             job = await store.claim_next_pending_job()
             if job:
                 jid = job["job_id"]
@@ -81,15 +83,20 @@ def create_app(*, store: Any | None = None, poll_enabled: bool | None = None) ->
         app.state.pipeline = IngestionPipeline(app.state.store)
         app.state.background_tasks = set()
 
-        await app.state.store.connect()
-
-        # Startup crash-recovery sweeper (Red-Line #3)
         try:
-            recovered = await app.state.pipeline.sweep_and_recover()
-            if recovered:
-                logger.info("Startup sweeper recovered %d stale ingestion job(s).", len(recovered))
+            await app.state.store.connect()
+            # Startup crash-recovery sweeper (Red-Line #3)
+            try:
+                recovered = await app.state.pipeline.sweep_and_recover()
+                if recovered:
+                    logger.info("Startup sweeper recovered %d stale ingestion job(s).", len(recovered))
+            except Exception as exc:
+                logger.warning("Startup sweeper skipped: %s", exc)
         except Exception as exc:
-            logger.warning("Startup sweeper skipped: %s", exc)
+            logger.error(
+                "Initial database connection failed (worker running in degraded DB state until DB is reachable): %s",
+                exc,
+            )
 
         stop_event = asyncio.Event()
         should_poll = settings.poll_enabled if poll_enabled is None else poll_enabled

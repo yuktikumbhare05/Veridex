@@ -50,7 +50,7 @@ def _decode_jsonb(value: Any, default: Any) -> Any:
 
 
 async def _init_connection(conn: asyncpg.Connection) -> None:
-    """Register JSON/JSONB codecs on every asyncpg pool connection."""
+    """Register JSON/JSONB codecs and statement_timeout on every asyncpg connection."""
     await conn.set_type_codec(
         "jsonb",
         encoder=_encode_jsonb,
@@ -63,6 +63,11 @@ async def _init_connection(conn: asyncpg.Connection) -> None:
         decoder=json.loads,
         schema="pg_catalog",
     )
+    try:
+        await conn.execute(f"SET statement_timeout = {int(settings.db_statement_timeout_ms)}")
+    except Exception:
+        # Some PgBouncer poolers restrict session-level SET; per-function SET LOCAL still applies.
+        pass
 
 
 def _ensure_utc(dt: datetime | None) -> datetime:
@@ -84,8 +89,15 @@ class PostgresStore:
     async def connect(self) -> None:
         if self.pool is not None:
             return
+        dsn_lower = self.database_url.lower()
+        needs_ssl = (
+            self.use_ssl
+            or "supabase." in dsn_lower
+            or "neon.tech" in dsn_lower
+            or "sslmode=require" in dsn_lower
+        )
         ssl_ctx: ssl.SSLContext | bool = False
-        if self.use_ssl:
+        if needs_ssl:
             ssl_ctx = ssl.create_default_context()
             ssl_ctx.check_hostname = False
             ssl_ctx.verify_mode = ssl.CERT_NONE
@@ -94,10 +106,10 @@ class PostgresStore:
             dsn=self.database_url,
             min_size=settings.db_pool_min,
             max_size=settings.db_pool_max,
-            ssl=ssl_ctx if self.use_ssl else None,
+            ssl=ssl_ctx if needs_ssl else None,
             init=_init_connection,
             statement_cache_size=0,  # PgBouncer / Supabase transaction-pooler safe
-            server_settings={"statement_timeout": str(settings.db_statement_timeout_ms)},
+            timeout=10.0,
         )
 
     async def close(self) -> None:
@@ -111,6 +123,8 @@ class PostgresStore:
         return self.pool
 
     async def health_check(self) -> tuple[bool, int]:
+        if self.pool is None:
+            await self.connect()
         pool = self._require_pool()
         async with pool.acquire() as conn:
             await conn.fetchval("SELECT 1")
