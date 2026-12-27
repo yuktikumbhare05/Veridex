@@ -1,0 +1,77 @@
+services:
+  - type: web
+    name: veridex-worker
+    runtime: docker
+    plan: free
+    branch: main
+    dockerfilePath: backend/worker/Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    envVars:
+      - key: WORKER_STORAGE_MODE
+        value: postgres
+      - key: DATABASE_URL
+        sync: false
+      - key: DB_SSL
+        value: "true"
+      - key: DB_POOL_MIN
+        value: "1"
+      - key: DB_POOL_MAX
+        value: "5"
+      - key: DB_STATEMENT_TIMEOUT_MS
+        value: "2500"
+      - key: INTERNAL_SERVICE_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: GEMINI_EMBEDDING_MODEL
+        value: text-embedding-004
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: llama-3.3-70b-versatile
+
+  - type: web
+    name: veridex-gateway
+    runtime: node
+    plan: free
+    branch: main
+    buildCommand: npm --prefix backend/gateway ci --omit=dev
+    startCommand: npm --prefix backend/gateway start
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DB_SSL
+        value: "true"
+      - key: DB_POOL_MAX
+        value: "5"
+      - key: DB_STATEMENT_TIMEOUT_MS
+        value: "2500"
+      - key: WORKER_BASE_URL
+        sync: false
+      - key: INTERNAL_SERVICE_TOKEN
+        sync: false
+      - key: WORKER_MOCK_MODE
+        value: "false"
+      - key: CORS_ORIGINS
+        sync: false
+
+  - type: web
+    name: veridex-frontend
+    runtime: static
+    branch: main
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false

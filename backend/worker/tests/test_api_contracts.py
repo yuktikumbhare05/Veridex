@@ -19,6 +19,9 @@ HEADERS = {"X-Internal-Service-Token": settings.internal_service_token}
 def test_internal_auth_rejects_missing_or_wrong_token():
     app = create_app(store=MemoryStore(), poll_enabled=False)
     with TestClient(app) as client:
+        root = client.get("/")
+        assert root.status_code == 200
+        assert root.json()["service"] == "veridex-worker"
         assert client.get("/internal/health").status_code == 401
         assert client.get("/internal/health", headers={"X-Internal-Service-Token": "wrong"}).status_code == 401
 

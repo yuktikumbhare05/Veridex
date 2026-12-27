@@ -177,6 +177,17 @@ def create_app(*, store: Any | None = None, poll_enabled: bool | None = None) ->
         )
 
     # ------------------------------------------------------------------
+    # 0. GET / (Render / load-balancer unauthenticated readiness probe)
+    # ------------------------------------------------------------------
+    @app.get("/")
+    async def root_status():
+        return {
+            "service": "veridex-worker",
+            "status": "ok",
+            "health": "/internal/health",
+        }
+
+    # ------------------------------------------------------------------
     # 1. POST /internal/ingest/enqueue
     # ------------------------------------------------------------------
     @app.post(
