@@ -30,6 +30,41 @@ def _json_dumps(value: Any) -> str:
     return json.dumps(value, default=str)
 
 
+def _encode_jsonb(value: Any) -> str:
+    """Encode Python objects to JSON text without double-encoding pre-serialized strings."""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, default=str)
+
+
+def _decode_jsonb(value: Any, default: Any) -> Any:
+    """Decode JSON/JSONB values defensively whether codec or raw string is returned."""
+    if value is None:
+        return default
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except json.JSONDecodeError:
+            return default
+    return value
+
+
+async def _init_connection(conn: asyncpg.Connection) -> None:
+    """Register JSON/JSONB codecs on every asyncpg pool connection."""
+    await conn.set_type_codec(
+        "jsonb",
+        encoder=_encode_jsonb,
+        decoder=json.loads,
+        schema="pg_catalog",
+    )
+    await conn.set_type_codec(
+        "json",
+        encoder=_encode_jsonb,
+        decoder=json.loads,
+        schema="pg_catalog",
+    )
+
+
 def _ensure_utc(dt: datetime | None) -> datetime:
     if dt is None:
         return datetime.now(timezone.utc)
@@ -60,6 +95,7 @@ class PostgresStore:
             min_size=settings.db_pool_min,
             max_size=settings.db_pool_max,
             ssl=ssl_ctx if self.use_ssl else None,
+            init=_init_connection,
             statement_cache_size=0,  # PgBouncer / Supabase transaction-pooler safe
             server_settings={"statement_timeout": str(settings.db_statement_timeout_ms)},
         )
@@ -102,7 +138,11 @@ class PostgresStore:
             """,
             str(job_id),
         )
-        return dict(row) if row else None
+        if not row:
+            return None
+        data = dict(row)
+        data["metadata_json"] = _decode_jsonb(data.get("metadata_json"), {})
+        return data
 
     async def ensure_document_and_job(
         self,
@@ -299,7 +339,9 @@ class PostgresStore:
                         _vec_literal(ch.get("embedding")),
                         _json_dumps(ch.get("metadata") or {}),
                     )
-                    stored.append(dict(row))
+                    data = dict(row)
+                    data["metadata_json"] = _decode_jsonb(data.get("metadata_json"), {})
+                    stored.append(data)
         return stored
 
     async def get_document_chunks(self, document_id: str | UUID) -> list[dict[str, Any]]:
