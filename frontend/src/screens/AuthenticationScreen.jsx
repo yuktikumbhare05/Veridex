@@ -44,28 +44,37 @@ const WORKSPACE_PROFILES = [
 
 const ACCENT_STYLES = {
   violet: {
-    darkAvatar: 'bg-violet-500/15 border-violet-400/30 text-violet-200',
-    lightAvatar: 'bg-violet-50 border-violet-200 text-violet-700',
-    darkBadge: 'bg-violet-500/15 text-violet-200 border-violet-400/25',
-    lightBadge: 'bg-violet-50 text-violet-700 border-violet-200',
-    darkActive: 'border-violet-400/70 bg-violet-500/10 ring-1 ring-violet-400/30',
-    lightActive: 'border-violet-400 bg-violet-50/70 ring-1 ring-violet-300',
+    darkAvatar:
+      'border-white/[0.1] bg-indigo-500/[0.09] text-indigo-200 group-hover:border-indigo-400/30 group-hover:bg-indigo-500/[0.16] group-hover:text-indigo-100',
+    lightAvatar:
+      'border-slate-200/90 bg-indigo-50/80 text-indigo-700 group-hover:border-indigo-300',
+    darkBadge: 'border-indigo-400/20 bg-indigo-400/[0.07] text-indigo-200/90',
+    lightBadge: 'border-indigo-200/90 bg-indigo-50/80 text-indigo-700',
+    darkActive:
+      'border-indigo-400/50 bg-indigo-500/[0.1] ring-1 ring-indigo-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]',
+    lightActive: 'border-indigo-400 bg-indigo-50/75 ring-1 ring-indigo-300',
   },
   blue: {
-    darkAvatar: 'bg-sky-500/15 border-sky-400/30 text-sky-200',
-    lightAvatar: 'bg-sky-50 border-sky-200 text-sky-700',
-    darkBadge: 'bg-sky-500/15 text-sky-200 border-sky-400/25',
-    lightBadge: 'bg-sky-50 text-sky-700 border-sky-200',
-    darkActive: 'border-sky-400/70 bg-sky-500/10 ring-1 ring-sky-400/30',
-    lightActive: 'border-sky-400 bg-sky-50/70 ring-1 ring-sky-300',
+    darkAvatar:
+      'border-white/[0.1] bg-indigo-500/[0.07] text-slate-200 group-hover:border-indigo-400/30 group-hover:bg-indigo-500/[0.14] group-hover:text-indigo-100',
+    lightAvatar:
+      'border-slate-200/90 bg-teal-50/70 text-teal-700 group-hover:border-teal-300',
+    darkBadge: 'border-teal-400/20 bg-teal-400/[0.07] text-teal-200/90',
+    lightBadge: 'border-teal-200/90 bg-teal-50/80 text-teal-700',
+    darkActive:
+      'border-indigo-400/50 bg-indigo-500/[0.1] ring-1 ring-indigo-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]',
+    lightActive: 'border-teal-400 bg-teal-50/75 ring-1 ring-teal-300',
   },
   emerald: {
-    darkAvatar: 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200',
-    lightAvatar: 'bg-emerald-50 border-emerald-200 text-emerald-700',
-    darkBadge: 'bg-emerald-500/15 text-emerald-200 border-emerald-400/25',
-    lightBadge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    darkActive: 'border-emerald-400/70 bg-emerald-500/10 ring-1 ring-emerald-400/30',
-    lightActive: 'border-emerald-400 bg-emerald-50/70 ring-1 ring-emerald-300',
+    darkAvatar:
+      'border-white/[0.1] bg-indigo-500/[0.07] text-slate-200 group-hover:border-indigo-400/30 group-hover:bg-indigo-500/[0.14] group-hover:text-indigo-100',
+    lightAvatar:
+      'border-slate-200/90 bg-emerald-50/70 text-emerald-700 group-hover:border-emerald-300',
+    darkBadge: 'border-emerald-400/20 bg-emerald-400/[0.07] text-emerald-200/90',
+    lightBadge: 'border-emerald-200/90 bg-emerald-50/80 text-emerald-700',
+    darkActive:
+      'border-indigo-400/50 bg-indigo-500/[0.1] ring-1 ring-indigo-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]',
+    lightActive: 'border-emerald-400 bg-emerald-50/75 ring-1 ring-emerald-300',
   },
 };
 
@@ -253,6 +262,237 @@ function KeyIcon({ className = '' }) {
   );
 }
 
+function LiveTracePreview({ isLight }) {
+  const cardSurface = isLight
+    ? 'border-slate-200/90 bg-white/90 shadow-[0_18px_48px_rgba(31,48,75,0.08),inset_0_1px_0_rgba(255,255,255,0.9)]'
+    : 'border-white/[0.08] bg-[#0c1324]/85 shadow-[0_20px_54px_rgba(2,6,18,0.46),inset_0_1px_0_rgba(255,255,255,0.06)]';
+
+  const nodeSurface = isLight
+    ? 'border-slate-200/90 bg-slate-50/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]'
+    : 'border-white/[0.08] bg-[#111a30]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]';
+
+  const dividerColor = isLight ? 'border-slate-200/80' : 'border-white/[0.07]';
+
+  return (
+    <div
+      className={`overflow-hidden rounded-2xl border backdrop-blur-xl ${cardSurface}`}
+      role="region"
+      aria-label="Live evidence trace preview connecting incident log INC-041 and pull request PR #412 to AuthService root cause"
+    >
+      <div
+        className={`flex items-center justify-between gap-3 border-b px-4 py-2.5 ${dividerColor} ${
+          isLight ? 'bg-slate-50/80' : 'bg-white/[0.02]'
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-2 font-mono text-[10.5px] tracking-tight">
+          <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
+            <span className="auth-trace-dot h-2 w-2 rounded-full bg-[#54d9aa] shadow-[0_0_8px_rgba(84,217,170,0.8)]" />
+          </span>
+          <span className={`truncate font-medium ${isLight ? 'text-slate-700' : 'text-slate-200'}`}>
+            TRACE #842 · TIER_2_AGENTIC_GRAPH · 1.4s
+          </span>
+        </div>
+        <span
+          className={`shrink-0 font-mono text-[10px] tracking-[0.06em] ${
+            isLight ? 'text-slate-500' : 'text-slate-400'
+          }`}
+        >
+          3 HOPS
+        </span>
+      </div>
+
+      <div className="px-4 py-4">
+        <div className="w-full max-w-[368px] mr-auto">
+          <div
+            className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors duration-200 hover:border-indigo-400/30 ${nodeSurface}`}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-[#9c88ff] shadow-[0_0_8px_rgba(156,136,255,0.65)]" />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`font-mono text-[11.5px] font-semibold ${
+                      isLight ? 'text-slate-900' : 'text-slate-100'
+                    }`}
+                  >
+                    INC-041
+                  </span>
+                  <span
+                    className={`text-[11.5px] truncate ${
+                      isLight ? 'text-slate-600' : 'text-slate-300'
+                    }`}
+                  >
+                    Incident Log · source chunk
+                  </span>
+                </div>
+              </div>
+            </div>
+            <span
+              className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] ${
+                isLight
+                  ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                  : 'border-indigo-400/25 bg-indigo-500/10 text-indigo-200'
+              }`}
+            >
+              [chunk:c_981]
+            </span>
+          </div>
+        </div>
+
+        <svg
+          viewBox="0 0 420 26"
+          className="block h-6 w-full overflow-visible"
+          fill="none"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id="trace-line-1" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#9c88ff" stopOpacity="0.85" />
+              <stop offset="100%" stopColor="#5cc9d6" stopOpacity="0.85" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M 88 0 C 88 15, 210 11, 210 26"
+            stroke={isLight ? 'rgba(99, 102, 241, 0.25)' : 'rgba(158, 174, 213, 0.22)'}
+            strokeWidth="1.25"
+          />
+          <path
+            d="M 88 0 C 88 15, 210 11, 210 26"
+            stroke="url(#trace-line-1)"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            className="auth-trace-pulse"
+          />
+          <circle cx="88" cy="1" r="2" fill="#9c88ff" fillOpacity="0.7" />
+          <circle cx="210" cy="25" r="2" fill="#5cc9d6" fillOpacity="0.7" />
+        </svg>
+
+        <div className="mx-auto w-full max-w-[368px]">
+          <div
+            className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors duration-200 hover:border-indigo-400/30 ${nodeSurface}`}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-[#62d5d0] shadow-[0_0_8px_rgba(98,213,208,0.6)]" />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`font-mono text-[11.5px] font-semibold ${
+                      isLight ? 'text-slate-900' : 'text-slate-100'
+                    }`}
+                  >
+                    PR #412
+                  </span>
+                  <span
+                    className={`text-[11.5px] truncate ${
+                      isLight ? 'text-slate-600' : 'text-slate-300'
+                    }`}
+                  >
+                    Redis pool cap · verified relation
+                  </span>
+                </div>
+              </div>
+            </div>
+            <span
+              className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] ${
+                isLight
+                  ? 'border-teal-200 bg-teal-50 text-teal-700'
+                  : 'border-teal-400/25 bg-teal-500/10 text-teal-200'
+              }`}
+            >
+              [edge:e_204]
+            </span>
+          </div>
+        </div>
+
+        <svg
+          viewBox="0 0 420 26"
+          className="block h-6 w-full overflow-visible"
+          fill="none"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id="trace-line-2" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#5cc9d6" stopOpacity="0.85" />
+              <stop offset="100%" stopColor="#54d9aa" stopOpacity="0.9" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M 210 0 C 210 15, 332 11, 332 26"
+            stroke={isLight ? 'rgba(20, 184, 166, 0.25)' : 'rgba(158, 174, 213, 0.22)'}
+            strokeWidth="1.25"
+          />
+          <path
+            d="M 210 0 C 210 15, 332 11, 332 26"
+            stroke="url(#trace-line-2)"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            className="auth-trace-pulse"
+          />
+          <circle cx="210" cy="1" r="2" fill="#5cc9d6" fillOpacity="0.7" />
+          <circle cx="332" cy="25" r="2" fill="#54d9aa" fillOpacity="0.8" />
+        </svg>
+
+        <div className="ml-auto w-full max-w-[368px]">
+          <div
+            className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors duration-200 hover:border-emerald-400/35 ${
+              isLight
+                ? 'border-emerald-200/90 bg-emerald-50/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]'
+                : 'border-emerald-400/20 bg-emerald-500/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]'
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-[#54d9aa] shadow-[0_0_8px_rgba(84,217,170,0.7)]" />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`font-mono text-[11.5px] font-semibold ${
+                      isLight ? 'text-slate-900' : 'text-slate-100'
+                    }`}
+                  >
+                    AuthService
+                  </span>
+                  <span
+                    className={`text-[11.5px] truncate ${
+                      isLight ? 'text-emerald-800' : 'text-emerald-100/90'
+                    }`}
+                  >
+                    Cited Root Cause
+                  </span>
+                </div>
+              </div>
+            </div>
+            <span
+              className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] ${
+                isLight
+                  ? 'border-emerald-200 bg-emerald-100/70 text-emerald-800'
+                  : 'border-emerald-400/25 bg-emerald-500/15 text-emerald-200'
+              }`}
+            >
+              [root:0.98]
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div
+        className={`flex items-center justify-between gap-2 border-t px-4 py-2 font-mono text-[10px] tracking-[0.07em] ${
+          isLight
+            ? 'border-emerald-200/80 bg-emerald-50/70 text-emerald-800'
+            : 'border-emerald-400/15 bg-emerald-500/[0.045] text-[#73d5b0]'
+        }`}
+      >
+        <span className="inline-flex items-center gap-2 font-medium">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#54d9aa]" />
+          VERIFIED · CITATION AUDITED
+        </span>
+        <span className={isLight ? 'text-emerald-700/80' : 'text-emerald-200/60'}>
+          100% GROUNDED
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
   const [loadingTarget, setLoadingTarget] = useState(null);
   const [error, setError] = useState('');
@@ -309,87 +549,34 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
     <main className="auth-shell" data-theme={theme}>
       <section className="auth-story">
         <a className="auth-brand" href="#workspace" aria-label="Veridex">
-          <span className="auth-brand-mark"><Icon name="grid" size={18} /></span>
+          <span className="auth-brand-mark"><Icon name="grid" size={17} /></span>
           <span>veridex<span>.</span></span>
         </a>
 
         <div className="auth-story-copy">
-          <span className="auth-story-label"><i /> Evidence-grounded engineering intelligence</span>
+          <span className="auth-story-label"><i /> EVIDENCE-GROUNDED ENGINEERING INTELLIGENCE</span>
           <h1>Turn complex incidents into <span>clear answers.</span></h1>
           <p>Connect your engineering knowledge, trace every claim, and move from investigation to resolution with confidence.</p>
         </div>
 
         <div className="auth-visual">
-          <svg viewBox="0 0 640 350" role="img" aria-label="Knowledge graph connecting a question to documents, evidence, and a verified answer">
-            <defs>
-              <linearGradient id="auth-line" x1="0" x2="1">
-                <stop offset="0" stopColor="#6d74ef" stopOpacity=".15" />
-                <stop offset=".5" stopColor="#8d7cff" stopOpacity=".78" />
-                <stop offset="1" stopColor="#55d3ba" stopOpacity=".45" />
-              </linearGradient>
-              <radialGradient id="auth-glow">
-                <stop offset="0" stopColor="#866fff" stopOpacity=".22" />
-                <stop offset="1" stopColor="#866fff" stopOpacity="0" />
-              </radialGradient>
-            </defs>
-            <ellipse cx="322" cy="190" rx="260" ry="140" fill="url(#auth-glow)" />
-            <g fill="none" stroke="url(#auth-line)" strokeWidth="1.5">
-              <path d="M122 177 238 113 355 177 496 103" />
-              <path d="M122 177 236 244 355 177 500 245" />
-              <path d="M238 113 236 244M355 177 496 103M355 177 500 245" />
-              <path d="M122 177 355 177 500 245" strokeDasharray="4 7" />
-            </g>
-            <g>
-              <rect x="62" y="150" width="120" height="54" rx="12" fill="#151e35" stroke="#a08dff" strokeOpacity=".8" />
-              <circle cx="81" cy="177" r="5" fill="#ac9aff" />
-              <text x="94" y="173" fill="#e9e7ff" fontSize="11" fontFamily="sans-serif">Your question</text>
-              <text x="94" y="188" fill="#8d9ab4" fontSize="9" fontFamily="sans-serif">trace context</text>
-
-              <rect x="192" y="87" width="102" height="50" rx="10" fill="#12263c" stroke="#65a9d8" strokeOpacity=".7" />
-              <circle cx="209" cy="112" r="4" fill="#72b9eb" />
-              <text x="220" y="109" fill="#d9eafa" fontSize="10" fontFamily="sans-serif">Runbook</text>
-              <text x="220" y="123" fill="#8398ad" fontSize="8" fontFamily="sans-serif">source document</text>
-
-              <rect x="187" y="218" width="111" height="51" rx="10" fill="#12263c" stroke="#65a9d8" strokeOpacity=".7" />
-              <circle cx="205" cy="243" r="4" fill="#72b9eb" />
-              <text x="217" y="240" fill="#d9eafa" fontSize="10" fontFamily="sans-serif">Incident log</text>
-              <text x="217" y="254" fill="#8398ad" fontSize="8" fontFamily="sans-serif">source document</text>
-
-              <path d="M355 145 384 177 355 209 326 177Z" fill="#16434a" stroke="#67d8cf" strokeOpacity=".85" />
-              <circle cx="355" cy="177" r="5" fill="#8be5d9" />
-              <text x="355" y="226" textAnchor="middle" fill="#9ce6df" fontSize="9" fontFamily="sans-serif">ranked evidence</text>
-
-              <rect x="446" y="77" width="104" height="51" rx="10" fill="#152b33" stroke="#5ac49e" strokeOpacity=".75" />
-              <circle cx="464" cy="102" r="4" fill="#68d7ad" />
-              <text x="476" y="99" fill="#d8f4e9" fontSize="10" fontFamily="sans-serif">Service entity</text>
-              <text x="476" y="113" fill="#8faeaa" fontSize="8" fontFamily="sans-serif">verified relation</text>
-
-              <rect x="447" y="220" width="108" height="51" rx="10" fill="#152b33" stroke="#5ac49e" strokeOpacity=".75" />
-              <circle cx="465" cy="245" r="4" fill="#68d7ad" />
-              <text x="477" y="242" fill="#d8f4e9" fontSize="10" fontFamily="sans-serif">Cited answer</text>
-              <text x="477" y="256" fill="#8faeaa" fontSize="8" fontFamily="sans-serif">confidence-backed</text>
-            </g>
-            <g fill="#ac9aff">
-              <circle cx="323" cy="177" r="2" />
-              <circle cx="416" cy="137" r="2" />
-              <circle cx="416" cy="215" r="2" />
-              <circle cx="268" cy="177" r="2" />
-            </g>
-          </svg>
+          <LiveTracePreview isLight={isLight} />
         </div>
 
-        <div className="auth-proof-points">
-          <span><i /> Source-linked answers</span>
-          <span><i /> Full execution traces</span>
-          <span><i /> Built for engineering teams</span>
+        <div>
+          <div className="auth-proof-points">
+            <span><i /> Source-linked answers</span>
+            <span><i /> Full execution traces</span>
+            <span><i /> Built for engineering teams</span>
+          </div>
+          <div className="auth-story-footer"><span>VERIDEX INTELLIGENCE PLATFORM</span><span>© 2026 Veridex</span></div>
         </div>
-        <div className="auth-story-footer"><span>VERIDEX INTELLIGENCE PLATFORM</span><span>© 2026 Veridex</span></div>
       </section>
 
       <section className="auth-content">
         <div className="auth-form-card !p-7 sm:!p-8" style={{ width: 'min(100%, 476px)' }}>
           <div className="auth-mobile-brand">
-            <span className="auth-brand-mark"><Icon name="grid" size={18} /></span>
+            <span className="auth-brand-mark"><Icon name="grid" size={17} /></span>
             <strong>veridex<span>.</span></strong>
           </div>
 
@@ -438,14 +625,14 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
                   disabled={isAuthenticating}
                   aria-busy={isLoading}
                   onClick={() => handleProfileSignIn(profile)}
-                  className={`group flex w-full items-center gap-3.5 rounded-xl border px-3.5 py-3.5 text-left transition-all duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400 ${
+                  className={`group relative flex w-full items-center gap-3.5 overflow-hidden rounded-xl border px-4 py-3.5 text-left transition-all duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 ${
                     isLoading
                       ? isLight
                         ? accent.lightActive
                         : accent.darkActive
                       : isLight
-                        ? 'border-slate-200 bg-white hover:border-violet-300 hover:bg-slate-50/90'
-                        : 'border-slate-700/60 bg-slate-900/55 hover:border-violet-400/55 hover:bg-slate-800/75'
+                        ? 'border-slate-200/90 bg-white hover:border-indigo-300 hover:bg-slate-50/90'
+                        : 'border-white/[0.08] bg-[#10182b]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] hover:border-indigo-400/30 hover:bg-[#141e35]/90'
                   } ${
                     isDimmed
                       ? 'cursor-not-allowed opacity-50'
@@ -454,25 +641,32 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
                         : 'cursor-pointer'
                   }`}
                 >
+                  {!isLight && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_88%_50%,rgba(129,101,238,0.12),transparent_65%)] opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+                    />
+                  )}
+
                   <span
-                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border text-xs font-semibold tracking-wide ${
+                    className={`relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border font-mono text-[11.5px] font-semibold tracking-wider transition-colors duration-150 ${
                       isLight ? accent.lightAvatar : accent.darkAvatar
                     }`}
                   >
                     {isLoading ? <SpinnerIcon /> : profile.initials}
                   </span>
 
-                  <span className="min-w-0 flex-1">
+                  <span className="relative z-10 min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-2">
                       <strong
-                        className={`text-[13px] font-semibold tracking-tight ${
+                        className={`text-[13.5px] font-semibold tracking-tight ${
                           isLight ? 'text-slate-900' : 'text-slate-100'
                         }`}
                       >
                         {profile.title}
                       </strong>
                       <span
-                        className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-none ${
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium leading-none tracking-tight ${
                           isLight ? accent.lightBadge : accent.darkBadge
                         }`}
                       >
@@ -480,7 +674,7 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
                       </span>
                     </span>
                     <small
-                      className={`mt-1 block text-[11.5px] leading-snug ${
+                      className={`mt-1 block font-mono text-[11px] leading-snug tracking-[-0.01em] ${
                         isLight ? 'text-slate-500' : 'text-slate-400'
                       }`}
                     >
@@ -489,12 +683,12 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
                   </span>
 
                   <span
-                    className={`shrink-0 transition-transform duration-150 ${
+                    className={`relative z-10 shrink-0 transition-transform duration-150 ${
                       isLoading
                         ? isLight
-                          ? 'text-violet-600'
-                          : 'text-violet-300'
-                        : `${isLight ? 'text-slate-400 group-hover:text-violet-600' : 'text-slate-500 group-hover:text-violet-300'} group-hover:translate-x-0.5`
+                          ? 'text-indigo-600'
+                          : 'text-indigo-300'
+                        : `${isLight ? 'text-slate-400 group-hover:text-indigo-600' : 'text-slate-500 group-hover:text-indigo-300'} group-hover:translate-x-1`
                     }`}
                   >
                     {isLoading ? null : <ArrowRightIcon />}
@@ -506,7 +700,7 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
 
           <div
             className={`mt-5 border-t pt-4 ${
-              isLight ? 'border-slate-200' : 'border-slate-700/50'
+              isLight ? 'border-slate-200/80' : 'border-white/[0.08]'
             }`}
           >
             <button
@@ -514,10 +708,10 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
               aria-expanded={showManualKey}
               aria-controls="manual-api-key-panel"
               onClick={toggleManualAccordion}
-              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
+              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
                 isLight
                   ? 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                  : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
               }`}
             >
               <span className="inline-flex items-center gap-2">
@@ -534,11 +728,14 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
                 onSubmit={handleManualSubmit}
               >
                 <label className="auth-field" htmlFor="auth-api-key">
-                  <span>API key</span>
+                  <span className="font-mono text-[10.5px] uppercase tracking-[0.08em]">
+                    API key
+                  </span>
                   <span className="auth-password-wrap">
                     <input
                       ref={manualInputRef}
                       id="auth-api-key"
+                      className="font-mono"
                       type={showApiKeyValue ? 'text' : 'password'}
                       autoComplete="off"
                       spellCheck={false}
@@ -578,12 +775,24 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
             )}
           </div>
 
-          <div className="auth-secure-note !mt-5">
-            <span className="auth-lock-mark">✓</span>
-            <span>
-              <strong>Verified via Gateway</strong>
-              <small>Authenticated against GET /api/v1/workspaces with X-API-Key.</small>
+          <div
+            className={`mt-5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-3 py-2 font-mono text-[10.5px] ${
+              isLight
+                ? 'border-slate-200/80 bg-slate-50/80 text-slate-600'
+                : 'border-white/[0.07] bg-white/[0.02] text-slate-400'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#54d9aa] shadow-[0_0_8px_rgba(84,217,170,0.75)]"
+            />
+            <span className={isLight ? 'font-medium text-slate-700' : 'font-medium text-slate-200'}>
+              Verified via Gateway
             </span>
+            <span className="opacity-50">·</span>
+            <span>GET /api/v1/workspaces</span>
+            <span className="opacity-50">·</span>
+            <span>X-API-Key</span>
           </div>
         </div>
 
