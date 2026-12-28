@@ -1,6 +1,13 @@
 const DEFAULT_API_BASE_URL = 'http://localhost:4000/api/v1';
 
 export const API_KEY_STORAGE_KEY = 'veridex_api_key';
+export const ACCESS_TOKEN_STORAGE_KEY = 'veridex_access_token';
+export const ACTIVE_WORKSPACE_ID_STORAGE_KEY = 'veridex_active_workspace_id';
+export const WORKSPACE_STORAGE_KEY = 'veridex_workspace';
+export const WORKSPACES_STORAGE_KEY = 'veridex_workspaces';
+export const AUTH_USER_STORAGE_KEY = 'veridex_auth_user';
+export const AUTH_MODE_STORAGE_KEY = 'veridex_auth_mode';
+
 export const COLD_START_RETRY_INTERVAL_MS = 4000;
 export const COLD_START_MAX_WAIT_MS = 65000;
 const COLD_START_RETRYABLE_STATUSES = new Set([502, 503, 504]);
@@ -15,6 +22,40 @@ function readStorage(storage, key) {
     return storage?.getItem(key) || '';
   } catch {
     return '';
+  }
+}
+
+function writeStorage(key, value) {
+  try {
+    if (!value) {
+      globalThis.localStorage?.removeItem(key);
+      return;
+    }
+    globalThis.localStorage?.setItem(key, String(value));
+  } catch {
+    // Storage may be unavailable in non-browser or restricted environments.
+  }
+}
+
+function readJsonStorage(key) {
+  const raw = readStorage(globalThis.localStorage, key);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function writeJsonStorage(key, value) {
+  if (value === null || value === undefined) {
+    writeStorage(key, '');
+    return;
+  }
+  try {
+    writeStorage(key, JSON.stringify(value));
+  } catch {
+    // Ignore serialization or quota errors.
   }
 }
 
@@ -48,6 +89,90 @@ export function setApiKey(key, { persist = true } = {}) {
 
 export function clearApiKey() {
   setApiKey('');
+}
+
+export function getAccessToken() {
+  return readStorage(globalThis.localStorage, ACCESS_TOKEN_STORAGE_KEY);
+}
+
+export function setAccessToken(token) {
+  writeStorage(ACCESS_TOKEN_STORAGE_KEY, String(token || '').trim());
+}
+
+export function getActiveWorkspaceId() {
+  return readStorage(globalThis.localStorage, ACTIVE_WORKSPACE_ID_STORAGE_KEY);
+}
+
+export function setActiveWorkspaceId(workspaceId) {
+  writeStorage(ACTIVE_WORKSPACE_ID_STORAGE_KEY, String(workspaceId || '').trim());
+}
+
+export function getAuthMode() {
+  return readStorage(globalThis.localStorage, AUTH_MODE_STORAGE_KEY);
+}
+
+export function setAuthMode(mode) {
+  writeStorage(AUTH_MODE_STORAGE_KEY, String(mode || '').trim());
+}
+
+export function getStoredUser() {
+  return readJsonStorage(AUTH_USER_STORAGE_KEY);
+}
+
+export function setStoredUser(user) {
+  writeJsonStorage(AUTH_USER_STORAGE_KEY, user);
+}
+
+export function getStoredWorkspace() {
+  return readJsonStorage(WORKSPACE_STORAGE_KEY);
+}
+
+export function setStoredWorkspace(workspace) {
+  writeJsonStorage(WORKSPACE_STORAGE_KEY, workspace);
+}
+
+export function getStoredWorkspaces() {
+  const parsed = readJsonStorage(WORKSPACES_STORAGE_KEY);
+  return Array.isArray(parsed) ? parsed : [];
+}
+
+export function setStoredWorkspaces(workspaces) {
+  writeJsonStorage(WORKSPACES_STORAGE_KEY, Array.isArray(workspaces) ? workspaces : null);
+}
+
+export function persistSupabaseSession({ accessToken, user, workspaces, activeWorkspaceId }) {
+  clearApiKey();
+  setAuthMode('supabase');
+  setAccessToken(accessToken || '');
+  setStoredUser(user || null);
+  const wsList = Array.isArray(workspaces) ? workspaces : [];
+  setStoredWorkspaces(wsList);
+  const resolvedId = activeWorkspaceId || wsList[0]?.id || '';
+  setActiveWorkspaceId(resolvedId);
+  const activeWs = wsList.find((ws) => ws.id === resolvedId) || wsList[0] || null;
+  setStoredWorkspace(activeWs);
+}
+
+export function persistApiKeySession({ apiKey, workspace, workspaces, mode = 'api_key', user = null }) {
+  setAccessToken('');
+  setAuthMode(mode);
+  setApiKey(apiKey);
+  setStoredUser(user);
+  const wsList = Array.isArray(workspaces) ? workspaces : workspace ? [workspace] : [];
+  setStoredWorkspaces(wsList);
+  const activeWs = workspace || wsList[0] || null;
+  setStoredWorkspace(activeWs);
+  setActiveWorkspaceId(activeWs?.id || '');
+}
+
+export function clearAuthSession() {
+  clearApiKey();
+  setAccessToken('');
+  setActiveWorkspaceId('');
+  setAuthMode('');
+  setStoredUser(null);
+  setStoredWorkspace(null);
+  setStoredWorkspaces(null);
 }
 
 export class ApiError extends Error {
@@ -90,7 +215,7 @@ export async function parseErrorResponse(response) {
   return new ApiError(fallbackMessage, { status: response.status });
 }
 
-export function buildHeaders({ headers = {}, body, apiKey } = {}) {
+export function buildHeaders({ headers = {}, body, apiKey, accessToken, workspaceId } = {}) {
   const resolvedHeaders = { ...headers };
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
 
@@ -98,15 +223,58 @@ export function buildHeaders({ headers = {}, body, apiKey } = {}) {
     resolvedHeaders['Content-Type'] = 'application/json';
   }
 
-  const key = apiKey !== undefined ? String(apiKey || '').trim() : getApiKey();
-  if (key && !resolvedHeaders['X-API-Key'] && !resolvedHeaders['x-api-key']) {
-    resolvedHeaders['X-API-Key'] = key;
+  const hasApiKeyHeader = Boolean(resolvedHeaders['X-API-Key'] || resolvedHeaders['x-api-key']);
+  const hasAuthHeader = Boolean(resolvedHeaders.Authorization || resolvedHeaders.authorization);
+  const hasWorkspaceHeader = Boolean(
+    resolvedHeaders['X-Workspace-Id'] || resolvedHeaders['x-workspace-id']
+  );
+
+  if (apiKey !== undefined) {
+    const explicitKey = String(apiKey || '').trim();
+    if (explicitKey && !hasApiKeyHeader) {
+      resolvedHeaders['X-API-Key'] = explicitKey;
+    }
+    return resolvedHeaders;
+  }
+
+  if (accessToken !== undefined) {
+    const explicitToken = String(accessToken || '').trim();
+    if (explicitToken && !hasAuthHeader) {
+      resolvedHeaders.Authorization = `Bearer ${explicitToken}`;
+    }
+    const resolvedWorkspaceId =
+      workspaceId !== undefined ? String(workspaceId || '').trim() : getActiveWorkspaceId();
+    if (resolvedWorkspaceId && !hasWorkspaceHeader) {
+      resolvedHeaders['X-Workspace-Id'] = resolvedWorkspaceId;
+    }
+    return resolvedHeaders;
+  }
+
+  if (!hasApiKeyHeader && !hasAuthHeader) {
+    const storedMode = getAuthMode();
+    const storedToken = getAccessToken();
+    if (storedToken && storedMode !== 'api_key' && storedMode !== 'demo') {
+      resolvedHeaders.Authorization = `Bearer ${storedToken}`;
+      const resolvedWorkspaceId =
+        workspaceId !== undefined ? String(workspaceId || '').trim() : getActiveWorkspaceId();
+      if (resolvedWorkspaceId && !hasWorkspaceHeader) {
+        resolvedHeaders['X-Workspace-Id'] = resolvedWorkspaceId;
+      }
+    } else {
+      const key = getApiKey();
+      if (key) {
+        resolvedHeaders['X-API-Key'] = key;
+      }
+    }
   }
 
   return resolvedHeaders;
 }
 
-export async function apiRequest(path, { method = 'GET', body, headers, signal, apiKey } = {}) {
+export async function apiRequest(
+  path,
+  { method = 'GET', body, headers, signal, apiKey, accessToken, workspaceId } = {},
+) {
   const baseUrl = getApiBaseUrl();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
@@ -116,7 +284,7 @@ export async function apiRequest(path, { method = 'GET', body, headers, signal, 
 
   const response = await fetch(`${baseUrl}${normalizedPath}`, {
     method,
-    headers: buildHeaders({ headers, body, apiKey }),
+    headers: buildHeaders({ headers, body, apiKey, accessToken, workspaceId }),
     body: serializedBody,
     signal,
   });
@@ -131,6 +299,77 @@ export async function apiRequest(path, { method = 'GET', body, headers, signal, 
     return response.json();
   }
   return response.text();
+}
+
+export async function bootstrapAuthSession(accessToken, { signal, timeoutMs = 15000 } = {}) {
+  const token = String(accessToken || '').trim();
+  if (!token) {
+    const err = new Error('Missing authentication session token.');
+    err.retryable = false;
+    throw err;
+  }
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  let response;
+  try {
+    response = await fetch(`${getApiBaseUrl()}/auth/bootstrap`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({}),
+      signal: controller.signal,
+    });
+  } catch {
+    if (signal?.aborted && !timedOut) {
+      const abortErr = new Error('Sign-in cancelled.');
+      abortErr.name = 'AbortError';
+      abortErr.retryable = false;
+      throw abortErr;
+    }
+    const err = new Error('Cannot reach Veridex Gateway. Make sure the backend server is running.');
+    err.retryable = true;
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+    if (signal) signal.removeEventListener('abort', onExternalAbort);
+  }
+
+  if (!response.ok) {
+    let message = `Authentication failed (HTTP ${response.status}).`;
+    let code = null;
+    try {
+      const payload = await response.json();
+      const extracted = payload?.error?.message || payload?.message;
+      code = payload?.error?.code || null;
+      if (typeof extracted === 'string' && extracted.trim()) {
+        message = extracted.trim();
+      }
+    } catch {
+      // Keep safe HTTP fallback message.
+    }
+    const err = new Error(message);
+    err.status = response.status;
+    err.code = code;
+    err.retryable = response.status === 502 || response.status === 503 || response.status === 504;
+    throw err;
+  }
+
+  return response.json();
 }
 
 export function isColdStartRetryable(errorOrStatus) {

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 
 const initialMembers = [
-  { id: 'member-1', initials: 'YK', name: 'Yukti K.', email: 'yukti@veridex.dev', role: 'Admin', status: 'Active', lastActive: 'Just now', currentUser: true },
+  { id: 'member-1', initials: 'RK', name: 'Riya Kapoor', email: 'riya@veridex.dev', role: 'Admin', status: 'Active', lastActive: 'Just now', currentUser: true },
   { id: 'member-2', initials: 'ML', name: 'Marcus Lee', email: 'marcus@veridex.dev', role: 'Maintainer', status: 'Active', lastActive: '12 min ago' },
   { id: 'member-3', initials: 'AO', name: 'Amara Okafor', email: 'amara@veridex.dev', role: 'Member', status: 'Active', lastActive: '1 hr ago' },
   { id: 'member-4', initials: 'DR', name: 'Devon Reyes', email: 'devon@veridex.dev', role: 'Viewer', status: 'Active', lastActive: 'Yesterday' },
@@ -30,9 +30,9 @@ const startingPermissions = [
 ];
 
 const startingAudit = [
-  { id: 'audit-1', event: 'Retrieval settings updated', actor: 'Yukti K.', detail: 'Hybrid retrieval · Tier 2', time: 'Today · 10:42 AM', tone: 'violet' },
-  { id: 'audit-2', event: 'Member role changed', actor: 'Yukti K.', detail: 'Marcus Lee · Member → Maintainer', time: 'Today · 9:18 AM', tone: 'blue' },
-  { id: 'audit-3', event: 'Invitation sent', actor: 'Yukti K.', detail: 'nina@veridex.dev · Member', time: 'Dec 25 · 8:54 AM', tone: 'green' },
+  { id: 'audit-1', event: 'Retrieval settings updated', actor: 'Riya Kapoor', detail: 'Hybrid retrieval · Tier 2', time: 'Today · 10:42 AM', tone: 'violet' },
+  { id: 'audit-2', event: 'Member role changed', actor: 'Riya Kapoor', detail: 'Marcus Lee · Member → Maintainer', time: 'Today · 9:18 AM', tone: 'blue' },
+  { id: 'audit-3', event: 'Invitation sent', actor: 'Riya Kapoor', detail: 'nina@veridex.dev · Member', time: 'Dec 25 · 8:54 AM', tone: 'green' },
   { id: 'audit-4', event: 'Knowledge source connected', actor: 'Amara Okafor', detail: 'Engineering handbook · Confluence', time: 'Dec 24 · 4:30 PM', tone: 'cyan' },
 ];
 
@@ -72,7 +72,7 @@ function WorkspaceAdminScreen({ Icon, workspaceName, workspaceDescription, onWor
     setAuditEntries((current) => [{
       id: `audit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       event,
-      actor: 'Yukti K.',
+      actor: 'Riya Kapoor',
       detail,
       time: 'Just now',
       tone,

@@ -1,7 +1,15 @@
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import './App.css';
 import IngestionScreen from './screens/IngestionScreen.jsx';
 import QueryWorkspaceScreen from './screens/QueryWorkspaceScreen.jsx';
+import {
+  clearAuthSession,
+  setAccessToken,
+  setActiveWorkspaceId,
+  setStoredWorkspace,
+} from './services/apiClient.js';
+import { supabase } from './services/supabaseClient.js';
+
 const EvaluationScreen = lazy(() => import('./screens/EvaluationScreen.jsx'));
 const SettingsScreen = lazy(() => import('./screens/SettingsScreen.jsx'));
 const TraceInspectorScreen = lazy(() => import('./screens/TraceInspectorScreen.jsx'));
@@ -18,10 +26,10 @@ const navigation = [
 ];
 
 const queryActivity = [
-  { title: 'What caused the Redis timeout in payments?', user: 'Yukti K.', time: '2 min ago', trace: 'tr_7f92a', status: 'Verified', duration: '2.14s' },
+  { title: 'What caused the Redis timeout in payments?', user: 'Riya K.', time: '2 min ago', trace: 'tr_7f92a', status: 'Verified', duration: '2.14s' },
   { title: 'Which RFC superseded the v1 rate limit?', user: 'Marcus L.', time: '18 min ago', trace: 'tr_2d610', status: 'Conflict found', duration: '3.08s' },
   { title: 'AuthService default port', user: 'Amara O.', time: '46 min ago', trace: 'tr_765b4', status: 'Verified', duration: '0.42s' },
-  { title: 'How do we rotate staging credentials?', user: 'Yukti K.', time: '1 hr ago', trace: 'tr_9a30c', status: 'In review', duration: '1.76s' },
+  { title: 'How do we rotate staging credentials?', user: 'Riya K.', time: '1 hr ago', trace: 'tr_9a30c', status: 'In review', duration: '1.76s' },
 ];
 
 const initialIngestionJobs = [
@@ -59,8 +67,39 @@ function Icon({ name, size = 18, className = '' }) {
   );
 }
 
+function getInitials(name, fallback = 'VX') {
+  const cleaned = String(name || '').trim();
+  if (!cleaned) return fallback;
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  }
+  return cleaned.slice(0, 2).toUpperCase();
+}
+
+function UserAvatar({ user, initials, className = '' }) {
+  const [failedUrl, setFailedUrl] = useState('');
+  const rawUrl = user?.avatar_url || '';
+  const avatarUrl = rawUrl && rawUrl !== failedUrl ? rawUrl : null;
+
+  if (avatarUrl) {
+    return (
+      <img
+        src={avatarUrl}
+        alt={user?.full_name || user?.email || 'User avatar'}
+        className={`${className} user-avatar-img`}
+        referrerPolicy="no-referrer"
+        onError={() => setFailedUrl(rawUrl)}
+      />
+    );
+  }
+
+  return <span className={className}>{initials}</span>;
+}
+
 function App() {
   const [activePage, setActivePage] = useState('Sign in');
+  const [authSession, setAuthSession] = useState(null);
   const [search, setSearch] = useState('');
   const [activeTheme, setActiveTheme] = useState('Dark');
   const [showNotifications, setShowNotifications] = useState(false);
@@ -70,11 +109,84 @@ function App() {
   const [workspaceSettings, setWorkspaceSettings] = useState(null);
   const [selectedQuery, setSelectedQuery] = useState(null);
   const [retryMessage, setRetryMessage] = useState('');
-  const workspaceName = workspaceSettings?.workspaceName || 'Platform team';
+
+  const currentUser = authSession?.user || null;
+  const workspaces = Array.isArray(authSession?.workspaces) ? authSession.workspaces : [];
+  const activeWorkspace = authSession?.workspace || workspaces[0] || null;
+  const activeWorkspaceSlug = activeWorkspace?.name || 'prod-core';
+  const workspaceName =
+    workspaceSettings?.workspaceName ||
+    activeWorkspace?.display_name ||
+    activeWorkspace?.name ||
+    'Platform team';
+  const displayName =
+    currentUser?.full_name ||
+    (currentUser?.email ? currentUser.email.split('@')[0] : '') ||
+    'Workspace User';
+  const displaySubtitle =
+    currentUser?.email ||
+    (authSession?.mode === 'demo' ? 'Demo reviewer' : 'Workspace member');
+  const userInitials = getInitials(displayName, 'VX');
+  const greetingFirstName = displayName.split(/\s+/)[0] || 'there';
+
   const filteredQueries = useMemo(
     () => queryActivity.filter((item) => item.title.toLowerCase().includes(search.toLowerCase()) || item.user.toLowerCase().includes(search.toLowerCase())),
     [search],
   );
+
+  useEffect(() => {
+    if (!supabase || authSession?.mode !== 'supabase') return undefined;
+
+    const listener = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        clearAuthSession();
+        setAuthSession(null);
+        setWorkspaceSettings(null);
+        setActivePage('Sign in');
+      } else if (event === 'TOKEN_REFRESHED' && session?.access_token) {
+        setAccessToken(session.access_token);
+        setAuthSession((current) => (current ? { ...current, accessToken: session.access_token } : current));
+      }
+    });
+
+    return () => {
+      listener?.data?.subscription?.unsubscribe?.();
+    };
+  }, [authSession?.mode]);
+
+  const handleAuthenticated = (session) => {
+    setAuthSession(session);
+    setWorkspaceSettings(null);
+    setShowProfileMenu(false);
+    setShowNotifications(false);
+    setActivePage('Dashboard');
+  };
+
+  const handleSignOut = async () => {
+    setShowProfileMenu(false);
+    setShowNotifications(false);
+    if (supabase && authSession?.mode === 'supabase') {
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // Proceed with local sign-out even if remote revocation fails offline.
+      }
+    }
+    clearAuthSession();
+    setAuthSession(null);
+    setWorkspaceSettings(null);
+    setActivePage('Sign in');
+  };
+
+  const handleWorkspaceChange = (nextWorkspaceId) => {
+    const nextWs = workspaces.find((ws) => ws.id === nextWorkspaceId || ws.name === nextWorkspaceId);
+    if (!nextWs) return;
+    setActiveWorkspaceId(nextWs.id);
+    setStoredWorkspace(nextWs);
+    setAuthSession((current) =>
+      current ? { ...current, workspace: nextWs, activeWorkspaceId: nextWs.id } : current,
+    );
+  };
 
   const retryIngestionJob = (jobId) => {
     setIngestionJobs((jobs) => jobs.map((job) => (
@@ -91,7 +203,11 @@ function App() {
   if (activePage === 'Sign in') {
     return (
       <Suspense fallback={<div className="auth-loading">Loading Veridex...</div>}>
-        <AuthenticationScreen Icon={Icon} theme={activeTheme} onAuthenticated={() => { setActivePage('Dashboard'); setShowProfileMenu(false); }} />
+        <AuthenticationScreen
+          Icon={Icon}
+          theme={activeTheme}
+          onAuthenticated={handleAuthenticated}
+        />
       </Suspense>
     );
   }
@@ -105,8 +221,8 @@ function App() {
         </a>
 
         <button className="workspace-switcher" type="button">
-          <span className="workspace-avatar">P</span>
-          <span className="workspace-copy"><strong>{workspaceName}</strong><small>prod-core</small></span>
+          <span className="workspace-avatar">{getInitials(workspaceName, 'P').slice(0, 1)}</span>
+          <span className="workspace-copy"><strong>{workspaceName}</strong><small>{activeWorkspaceSlug}</small></span>
           <span className="chevron">⌄</span>
         </button>
 
@@ -137,8 +253,11 @@ function App() {
             <Icon name="settings" /><span>Settings</span>
           </button>
           <div className="profile">
-            <div className="profile-avatar">YK</div>
-            <div className="profile-copy"><strong>Yukti K.</strong><small>Workspace admin</small></div>
+            <UserAvatar user={currentUser} initials={userInitials} className="profile-avatar" />
+            <div className="profile-copy">
+              <strong title={displayName}>{displayName}</strong>
+              <small title={displaySubtitle}>{displaySubtitle}</small>
+            </div>
           </div>
         </div>
       </aside>
@@ -154,10 +273,19 @@ function App() {
             </label>
             <label className="project-select-wrap">
               <span className="sr-only">Current project</span>
-              <select className="project-select" defaultValue="prod-core" aria-label="Current project">
-                <option value="prod-core">prod-core</option>
-                <option value="staging">staging</option>
-                <option value="platform">platform</option>
+              <select
+                className="project-select"
+                value={activeWorkspace?.id || activeWorkspaceSlug}
+                onChange={(event) => handleWorkspaceChange(event.target.value)}
+                aria-label="Current project"
+              >
+                {workspaces.length > 0 ? (
+                  workspaces.map((ws) => (
+                    <option key={ws.id} value={ws.id}>{ws.name}</option>
+                  ))
+                ) : (
+                  <option value={activeWorkspaceSlug}>{activeWorkspaceSlug}</option>
+                )}
               </select>
             </label>
             <div className="system-status-chip"><i className="status-dot green" /> <span>Operational</span></div>
@@ -174,12 +302,20 @@ function App() {
               )}
             </div>
             <div className="topbar-profile-menu">
-              <button className="user-avatar" type="button" aria-label="User profile" aria-expanded={showProfileMenu} onClick={() => { setShowProfileMenu((visible) => !visible); setShowNotifications(false); }}>YK</button>
+              <button className="user-avatar" type="button" aria-label="User profile" aria-expanded={showProfileMenu} onClick={() => { setShowProfileMenu((visible) => !visible); setShowNotifications(false); }}>
+                <UserAvatar user={currentUser} initials={userInitials} className="user-avatar-inner" />
+              </button>
               {showProfileMenu && (
                 <div className="profile-menu-popover">
-                  <strong>Account</strong>
+                  <div className="profile-menu-header">
+                    <strong>{displayName}</strong>
+                    <small>{displaySubtitle}</small>
+                    {authSession?.mode === 'demo' && (
+                      <span className="profile-menu-badge">Demo session</span>
+                    )}
+                  </div>
                   <button type="button" onClick={() => { setActivePage('Settings'); setShowProfileMenu(false); }}>Workspace settings</button>
-                  <button type="button" onClick={() => { setActivePage('Sign in'); setShowProfileMenu(false); }}>Sign out</button>
+                  <button type="button" onClick={handleSignOut}>Sign out</button>
                 </div>
               )}
             </div>
@@ -203,6 +339,7 @@ function App() {
             <Suspense fallback={<div className="panel trace-loading">Loading settings...</div>}>
               <SettingsScreen
                 Icon={Icon}
+                authSession={authSession}
                 savedSettings={workspaceSettings}
                 onSave={setWorkspaceSettings}
                 onThemeChange={(theme) => {
@@ -225,8 +362,8 @@ function App() {
           <section className="page-heading">
             <div>
               <div className="eyebrow"><span /> Workspace overview</div>
-              <h1>Good morning, Yukti</h1>
-              <p>{workspaceName} <span className="heading-separator">·</span> prod-core <span className="heading-separator">—</span> your Veridex system at a glance.</p>
+              <h1>Good morning, {greetingFirstName}</h1>
+              <p>{workspaceName} <span className="heading-separator">·</span> {activeWorkspaceSlug} <span className="heading-separator">—</span> your Veridex system at a glance.</p>
             </div>
             <div className="quick-actions">
               <button className="quick-action secondary-action" type="button" onClick={() => setActivePage('Query Workspace')}><Icon name="search" size={15} /> New Query</button>

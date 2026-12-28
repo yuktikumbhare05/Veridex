@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { apiClient } from '../services/apiClient.js';
 
 const defaultSettings = {
   workspaceName: 'Platform team',
@@ -24,10 +25,46 @@ const services = [
   { name: 'LLM provider', detail: 'Gemini 2.5 Flash · Connected', status: 'Operational', icon: 'spark', tone: 'violet' },
 ];
 
-function SettingsScreen({ Icon, savedSettings, onSave, onThemeChange }) {
+function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThemeChange }) {
   const [settings, setSettings] = useState(() => ({ ...defaultSettings, ...savedSettings }));
   const [saveMessage, setSaveMessage] = useState('');
   const [validationError, setValidationError] = useState('');
+  const [apiKeyLabel, setApiKeyLabel] = useState('');
+  const [apiKeyBusy, setApiKeyBusy] = useState(false);
+  const [apiKeyError, setApiKeyError] = useState('');
+  const [createdApiKey, setCreatedApiKey] = useState(null);
+  const [copiedKey, setCopiedKey] = useState(false);
+
+  const canMintApiKey = authSession?.mode === 'supabase';
+
+  const handleGenerateApiKey = async () => {
+    if (apiKeyBusy) return;
+    setApiKeyError('');
+    setCopiedKey(false);
+    setApiKeyBusy(true);
+    try {
+      const payload = apiKeyLabel.trim()
+        ? { label: apiKeyLabel.trim(), role: 'reviewer' }
+        : { role: 'reviewer' };
+      const result = await apiClient.post('/auth/api-keys', payload);
+      setCreatedApiKey(result);
+      setApiKeyLabel('');
+    } catch (err) {
+      setApiKeyError(err instanceof Error ? err.message : 'Unable to generate API key.');
+    } finally {
+      setApiKeyBusy(false);
+    }
+  };
+
+  const handleCopyApiKey = async () => {
+    if (!createdApiKey?.raw_key) return;
+    try {
+      await globalThis.navigator?.clipboard?.writeText(createdApiKey.raw_key);
+      setCopiedKey(true);
+    } catch {
+      setCopiedKey(false);
+    }
+  };
 
   const updateSetting = (key, value) => {
     setSettings((current) => ({ ...current, [key]: value }));
@@ -212,6 +249,56 @@ function SettingsScreen({ Icon, savedSettings, onSave, onThemeChange }) {
           </div>
           <p className="settings-status-note">Status snapshot · checked just now</p>
         </section>
+
+        {canMintApiKey && (
+          <section className="panel settings-section settings-status-section">
+            <SettingsSectionHeading
+              Icon={Icon}
+              icon="settings"
+              title="Personal API Keys"
+              description="Generate a scoped X-API-Key for CLI scripts, CI jobs, or webhooks targeting this workspace."
+              tone="violet"
+            />
+            <div className="settings-fields settings-fields-two">
+              <label className="settings-field" htmlFor="new-api-key-label">
+                <span>Key label</span>
+                <input
+                  id="new-api-key-label"
+                  value={apiKeyLabel}
+                  maxLength={80}
+                  onChange={(event) => setApiKeyLabel(event.target.value)}
+                  placeholder="e.g. local-cli or github-webhook"
+                />
+                <small>Stored as a SHA-256 hash; raw value is displayed once.</small>
+              </label>
+              <div className="settings-field" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  disabled={apiKeyBusy}
+                  onClick={handleGenerateApiKey}
+                  className="quick-action primary-action"
+                >
+                  {apiKeyBusy ? 'Generating…' : 'Generate API key'}
+                </button>
+              </div>
+            </div>
+            {apiKeyError && (
+              <div className="settings-feedback error" role="alert" style={{ marginTop: 12 }}>
+                <span>{apiKeyError}</span>
+              </div>
+            )}
+            {createdApiKey?.raw_key && (
+              <div className="settings-feedback" role="status" style={{ marginTop: 12, flexWrap: 'wrap', gap: 8 }}>
+                <span>
+                  Copy now (shown once): <code className="font-mono">{createdApiKey.raw_key}</code>
+                </span>
+                <button type="button" onClick={handleCopyApiKey}>
+                  {copiedKey ? 'Copied!' : 'Copy'}
+                </button>
+              </div>
+            )}
+          </section>
+        )}
       </div>
 
       <footer className="page-footer"><span>Veridex · Workspace settings</span><span>Preferences are saved for this session</span></footer>

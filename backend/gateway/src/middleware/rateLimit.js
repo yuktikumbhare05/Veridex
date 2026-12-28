@@ -2,7 +2,7 @@ import rateLimit from 'express-rate-limit';
 import { env } from '../config/env.js';
 
 function rateLimitKeyGenerator(req) {
-  return req.auth?.apiKeyId || req.ip || 'anonymous';
+  return req.auth?.apiKeyId || req.auth?.userId || req.ip || 'anonymous';
 }
 
 function createRateLimitHandler(scopeName) {

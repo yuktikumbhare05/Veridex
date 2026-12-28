@@ -29,6 +29,16 @@ const envSchema = z.object({
   INTERNAL_SERVICE_TOKEN: z.string().min(8).default('dev-internal-service-token'),
   WORKER_MOCK_MODE: booleanFromString.default(false),
   GATEWAY_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(25000),
+  SUPABASE_URL: z
+    .string()
+    .trim()
+    .default('')
+    .transform((v) => v.replace(/\/+$/, ''))
+    .refine(
+      (v) => !v || v.startsWith('http://') || v.startsWith('https://'),
+      'SUPABASE_URL must start with http:// or https://'
+    ),
+  SUPABASE_ANON_KEY: z.string().trim().default(''),
   CORS_ORIGINS: z
     .string()
     .default('http://localhost:5173,http://localhost:3000')

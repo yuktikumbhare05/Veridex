@@ -25,6 +25,7 @@ export const corsOptions = {
     'Accept',
     'Authorization',
     'X-API-Key',
+    'X-Workspace-Id',
     'X-Request-ID',
     'Cache-Control',
     'Last-Event-ID',

@@ -2,18 +2,25 @@ import { useEffect, useRef, useState } from 'react';
 import {
   COLD_START_MAX_WAIT_MS,
   COLD_START_RETRY_INTERVAL_MS,
+  bootstrapAuthSession,
+  getApiBaseUrl,
+  persistApiKeySession,
+  persistSupabaseSession,
   prewarmGateway,
   retryOnColdStart,
 } from '../services/apiClient.js';
+import { isSupabaseConfigured, supabase } from '../services/supabaseClient.js';
 
-const DEFAULT_API_BASE_URL = 'http://localhost:4000/api/v1';
-const API_KEY_STORAGE_KEY = 'veridex_api_key';
-const WORKSPACE_STORAGE_KEY = 'veridex_workspace';
 const AUTH_TIMEOUT_MS = 10000;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const GATEWAY_UNREACHABLE_MESSAGE =
   'Cannot reach Veridex Gateway. Make sure the backend server is running.';
 const INVALID_API_KEY_MESSAGE = 'Invalid or inactive API key.';
+const SUPABASE_NOT_CONFIGURED_MESSAGE =
+  'Account sign-in is not configured in this environment. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, or use Try Demo Workspace below.';
+
+const DEMO_REVIEWER_KEY = 'vx-dev-prod-core-reviewer';
 
 const WORKSPACE_PROFILES = [
   {
@@ -23,7 +30,7 @@ const WORKSPACE_PROFILES = [
     description: 'prod-core · Full access including restricted documents',
     badge: 'Reviewer',
     initials: 'CR',
-    apiKey: 'vx-dev-prod-core-reviewer',
+    apiKey: DEMO_REVIEWER_KEY,
     accent: 'violet',
   },
   {
@@ -84,25 +91,54 @@ const ACCENT_STYLES = {
   },
 };
 
-function getApiBaseUrl() {
-  const configured =
-    typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL
-      ? String(import.meta.env.VITE_API_BASE_URL).trim()
-      : '';
-  return (configured || DEFAULT_API_BASE_URL).replace(/\/+$/, '');
-}
-
-function persistAuthSession(apiKey, workspace) {
+function readOAuthCallbackError() {
+  if (typeof window === 'undefined') return '';
   try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(API_KEY_STORAGE_KEY, apiKey);
-      if (workspace && typeof workspace === 'object') {
-        localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(workspace));
-      }
+    const queryParams = new URLSearchParams(window.location.search);
+    const hashRaw = window.location.hash ? window.location.hash.replace(/^#/, '') : '';
+    const hashParams = new URLSearchParams(hashRaw);
+    const desc =
+      queryParams.get('error_description') ||
+      hashParams.get('error_description') ||
+      queryParams.get('error') ||
+      hashParams.get('error');
+    if (desc && desc.trim()) {
+      return desc.replace(/\+/g, ' ').trim();
     }
   } catch {
-    // Ignore storage quota or privacy-mode restrictions.
+    // Ignore malformed URLs.
   }
+  return '';
+}
+
+function clearOAuthErrorFromUrl() {
+  if (typeof window === 'undefined' || !window.history?.replaceState) return;
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('error');
+    url.searchParams.delete('error_code');
+    url.searchParams.delete('error_description');
+    const cleanHash =
+      url.hash && /error(_code|_description)?=/.test(url.hash) ? '' : url.hash;
+    window.history.replaceState({}, document.title, `${url.pathname}${url.search}${cleanHash}`);
+  } catch {
+    // Ignore history API errors.
+  }
+}
+
+function friendlyAuthError(err) {
+  const message = err instanceof Error ? err.message : String(err || '');
+  if (!message) return 'Authentication failed. Please try again.';
+  if (/invalid login credentials/i.test(message)) {
+    return 'Incorrect email or password. Please check your details and try again.';
+  }
+  if (/email not confirmed/i.test(message)) {
+    return 'Please confirm your email address before signing in. Check your inbox for the verification link.';
+  }
+  if (/user already registered/i.test(message)) {
+    return 'An account with this email already exists. Switch to Sign In to continue.';
+  }
+  return message;
 }
 
 async function verifyWorkspaceApiKey(rawApiKey, { signal } = {}) {
@@ -235,6 +271,29 @@ function SpinnerIcon({ className = '' }) {
   );
 }
 
+function GoogleIcon({ className = '' }) {
+  return (
+    <svg className={className} width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53Z"
+      />
+    </svg>
+  );
+}
+
 function ChevronIcon({ open = false, className = '' }) {
   return (
     <svg
@@ -289,6 +348,26 @@ function AlertIcon({ className = '' }) {
     >
       <circle cx="12" cy="12" r="9" />
       <path d="M12 8v4m0 4h.01" />
+    </svg>
+  );
+}
+
+function CheckCircleIcon({ className = '' }) {
+  return (
+    <svg
+      className={className}
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="m9 12 2 2 4-4" />
     </svg>
   );
 }
@@ -545,18 +624,131 @@ function LiveTracePreview({ isLight }) {
 }
 
 function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
+  const [authMode, setAuthMode] = useState('signin'); // 'signin' | 'signup'
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
   const [loadingTarget, setLoadingTarget] = useState(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() => readOAuthCallbackError());
+  const [infoMessage, setInfoMessage] = useState('');
   const [wakingNotice, setWakingNotice] = useState('');
   const [gatewayStatus, setGatewayStatus] = useState('waking');
-  const [showManualKey, setShowManualKey] = useState(false);
+  const [wakeElapsedSeconds, setWakeElapsedSeconds] = useState(0);
+
+  const [showFallbackPanel, setShowFallbackPanel] = useState(false);
   const [customApiKey, setCustomApiKey] = useState('');
   const [showApiKeyValue, setShowApiKeyValue] = useState(false);
+
   const manualInputRef = useRef(null);
   const authAbortRef = useRef(null);
+  const bootstrappingTokenRef = useRef('');
+  const mountedRef = useRef(true);
 
   const isLight = theme === 'Light';
+  const supabaseReady = isSupabaseConfigured();
   const isAuthenticating = loadingTarget !== null;
+  const isColdStartRetrying = Boolean(wakingNotice);
+  const showWakeBanner = gatewayStatus === 'waking' || isColdStartRetrying;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showWakeBanner) return undefined;
+
+    const startedAt = Date.now();
+    const intervalId = setInterval(() => {
+      setWakeElapsedSeconds(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    }, 1000);
+
+    return () => clearInterval(intervalId);
+  }, [showWakeBanner]);
+
+  const bootstrapSupabaseUser = async (session, targetId = 'oauth') => {
+    const accessToken = session?.access_token;
+    if (!accessToken) return;
+    if (bootstrappingTokenRef.current === accessToken) return;
+    bootstrappingTokenRef.current = accessToken;
+
+    authAbortRef.current?.abort();
+    const controller = new AbortController();
+    authAbortRef.current = controller;
+
+    setError('');
+    setInfoMessage('');
+    setWakingNotice('');
+    setLoadingTarget(targetId);
+
+    try {
+      const payload = await retryOnColdStart(
+        ({ signal }) => bootstrapAuthSession(accessToken, { signal }),
+        {
+          signal: controller.signal,
+          retryIntervalMs: COLD_START_RETRY_INTERVAL_MS,
+          maxWaitMs: COLD_START_MAX_WAIT_MS,
+          onRetry: () => {
+            if (!controller.signal.aborted && mountedRef.current) {
+              setGatewayStatus('waking');
+              setWakingNotice('Waking up Veridex Gateway — provisioning your workspace...');
+            }
+          },
+        },
+      );
+
+      if (!mountedRef.current || controller.signal.aborted) return;
+
+      const workspaces = Array.isArray(payload?.workspaces) ? payload.workspaces : [];
+      const activeWorkspaceId = payload?.active_workspace_id || workspaces[0]?.id || '';
+      const activeWorkspace =
+        workspaces.find((ws) => ws.id === activeWorkspaceId) || workspaces[0] || null;
+
+      persistSupabaseSession({
+        accessToken,
+        user: payload?.user || null,
+        workspaces,
+        activeWorkspaceId,
+      });
+
+      setWakingNotice('');
+      setWakeElapsedSeconds(0);
+      setGatewayStatus('ready');
+
+      onAuthenticated({
+        mode: 'supabase',
+        accessToken,
+        user: payload?.user || null,
+        workspace: activeWorkspace,
+        workspaces,
+        activeWorkspaceId,
+      });
+    } catch (err) {
+      bootstrappingTokenRef.current = '';
+      if (!mountedRef.current) return;
+      setWakingNotice('');
+      setWakeElapsedSeconds(0);
+      if (err?.name === 'AbortError') return;
+
+      if (err?.retryable) {
+        setGatewayStatus('offline');
+        setError(GATEWAY_UNREACHABLE_MESSAGE);
+      } else {
+        setError(friendlyAuthError(err));
+      }
+    } finally {
+      if (authAbortRef.current === controller) {
+        authAbortRef.current = null;
+        if (mountedRef.current) {
+          setLoadingTarget(null);
+        }
+      }
+    }
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -573,20 +765,50 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
     }).then((result) => {
       if (controller.signal.aborted) return;
       setGatewayStatus(result.ok ? 'ready' : 'offline');
+      setWakeElapsedSeconds(0);
     });
+
+    if (readOAuthCallbackError()) {
+      clearOAuthErrorFromUrl();
+    }
+
+    let subscription = null;
+    if (supabase) {
+      supabase.auth.getSession().then(({ data, error: sessionErr }) => {
+        if (!mountedRef.current) return;
+        if (sessionErr) {
+          setError(friendlyAuthError(sessionErr));
+          return;
+        }
+        if (data?.session?.access_token) {
+          bootstrapSupabaseUser(data.session, 'session');
+        }
+      });
+
+      const listener = supabase.auth.onAuthStateChange((event, session) => {
+        if (!mountedRef.current) return;
+        if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.access_token) {
+          bootstrapSupabaseUser(session, 'oauth');
+        }
+      });
+      subscription = listener?.data?.subscription ?? null;
+    }
 
     return () => {
       controller.abort();
       authAbortRef.current?.abort();
+      subscription?.unsubscribe?.();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const authenticate = async (apiKey, targetId, profile = null) => {
+  const authenticateWithApiKey = async (apiKey, targetId, { profile = null, mode = 'api_key' } = {}) => {
     authAbortRef.current?.abort();
     const controller = new AbortController();
     authAbortRef.current = controller;
 
     setError('');
+    setInfoMessage('');
     setWakingNotice('');
     setLoadingTarget(targetId);
 
@@ -598,7 +820,7 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
           retryIntervalMs: COLD_START_RETRY_INTERVAL_MS,
           maxWaitMs: COLD_START_MAX_WAIT_MS,
           onRetry: () => {
-            if (!controller.signal.aborted) {
+            if (!controller.signal.aborted && mountedRef.current) {
               setGatewayStatus('waking');
               setWakingNotice('Waking up Veridex Gateway — signing you in automatically...');
             }
@@ -606,20 +828,52 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
         },
       );
 
+      if (!mountedRef.current || controller.signal.aborted) return;
+
+      const syntheticUser = profile
+        ? {
+            id: profile.id,
+            full_name: mode === 'demo' ? 'Demo Reviewer' : profile.title,
+            email: `${profile.workspace} · ${profile.badge}`,
+            avatar_url: null,
+            auth_provider: mode,
+            role: profile.id.endsWith('-user') ? 'user' : 'reviewer',
+          }
+        : {
+            id: 'custom-api-key',
+            full_name: 'API Key Session',
+            email: result.workspace?.name || 'Custom key',
+            avatar_url: null,
+            auth_provider: 'api_key',
+            role: 'reviewer',
+          };
+
       setWakingNotice('');
+      setWakeElapsedSeconds(0);
       setGatewayStatus('ready');
-      persistAuthSession(result.apiKey, result.workspace);
-      onAuthenticated({
+      persistApiKeySession({
         apiKey: result.apiKey,
         workspace: result.workspace,
         workspaces: result.workspaces,
+        mode,
+        user: syntheticUser,
+      });
+
+      onAuthenticated({
+        mode,
+        apiKey: result.apiKey,
+        workspace: result.workspace,
+        workspaces: result.workspaces,
+        activeWorkspaceId: result.workspace?.id || '',
+        user: syntheticUser,
         profile,
       });
     } catch (err) {
+      if (!mountedRef.current) return;
       setWakingNotice('');
-      if (err?.name === 'AbortError') {
-        return;
-      }
+      setWakeElapsedSeconds(0);
+      if (err?.name === 'AbortError') return;
+
       if (err?.retryable) {
         setGatewayStatus('offline');
         setError(GATEWAY_UNREACHABLE_MESSAGE);
@@ -629,31 +883,160 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
     } finally {
       if (authAbortRef.current === controller) {
         authAbortRef.current = null;
+        if (mountedRef.current) {
+          setLoadingTarget(null);
+        }
+      }
+    }
+  };
+
+  const handleModeSwitch = (nextMode) => {
+    if (isAuthenticating || nextMode === authMode) return;
+    setAuthMode(nextMode);
+    setError('');
+    setInfoMessage('');
+  };
+
+  const handleEmailAuthSubmit = async (event) => {
+    event.preventDefault();
+    if (isAuthenticating) return;
+
+    setError('');
+    setInfoMessage('');
+
+    const trimmedName = fullName.trim();
+    const trimmedEmail = email.trim().toLowerCase();
+
+    if (authMode === 'signup' && trimmedName.length < 2) {
+      setError('Please enter your full name.');
+      return;
+    }
+    if (!EMAIL_REGEX.test(trimmedEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (!password) {
+      setError('Please enter your password.');
+      return;
+    }
+    if (authMode === 'signup' && password.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+
+    if (!supabase || !supabaseReady) {
+      setError(SUPABASE_NOT_CONFIGURED_MESSAGE);
+      return;
+    }
+
+    setLoadingTarget('email');
+    try {
+      if (authMode === 'signup') {
+        const { data, error: signUpErr } = await supabase.auth.signUp({
+          email: trimmedEmail,
+          password,
+          options: {
+            data: { full_name: trimmedName },
+          },
+        });
+        if (signUpErr) {
+          setError(friendlyAuthError(signUpErr));
+          setLoadingTarget(null);
+          return;
+        }
+        if (data?.session?.access_token) {
+          await bootstrapSupabaseUser(data.session, 'email');
+          return;
+        }
+        setLoadingTarget(null);
+        setInfoMessage(
+          'Account created! Check your email for a confirmation link, then sign in.',
+        );
+        setAuthMode('signin');
+        setPassword('');
+      } else {
+        const { data, error: signInErr } = await supabase.auth.signInWithPassword({
+          email: trimmedEmail,
+          password,
+        });
+        if (signInErr) {
+          setError(friendlyAuthError(signInErr));
+          setLoadingTarget(null);
+          return;
+        }
+        if (data?.session?.access_token) {
+          await bootstrapSupabaseUser(data.session, 'email');
+          return;
+        }
+        setError('Unable to start a session. Please try again.');
         setLoadingTarget(null);
       }
+    } catch (err) {
+      setError(friendlyAuthError(err));
+      setLoadingTarget(null);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    if (isAuthenticating) return;
+    setError('');
+    setInfoMessage('');
+
+    if (!supabase || !supabaseReady) {
+      setError(SUPABASE_NOT_CONFIGURED_MESSAGE);
+      return;
+    }
+
+    setLoadingTarget('google');
+    try {
+      const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
+      const { error: oauthErr } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo },
+      });
+      if (oauthErr) {
+        setError(friendlyAuthError(oauthErr));
+        setLoadingTarget(null);
+      }
+    } catch (err) {
+      setError(friendlyAuthError(err));
+      setLoadingTarget(null);
     }
   };
 
   const handleCancelWakeRetry = () => {
     authAbortRef.current?.abort();
     authAbortRef.current = null;
+    bootstrappingTokenRef.current = '';
     setWakingNotice('');
+    setWakeElapsedSeconds(0);
     setLoadingTarget(null);
+  };
+
+  const handleQuickDemoSignIn = () => {
+    if (isAuthenticating) return;
+    authenticateWithApiKey(DEMO_REVIEWER_KEY, 'demo-quick', {
+      profile: WORKSPACE_PROFILES[0],
+      mode: 'demo',
+    });
   };
 
   const handleProfileSignIn = (profile) => {
     if (isAuthenticating) return;
-    authenticate(profile.apiKey, profile.id, profile);
+    authenticateWithApiKey(profile.apiKey, profile.id, {
+      profile,
+      mode: 'demo',
+    });
   };
 
   const handleManualSubmit = (event) => {
     event.preventDefault();
     if (isAuthenticating) return;
-    authenticate(customApiKey, 'manual', null);
+    authenticateWithApiKey(customApiKey, 'manual', { mode: 'api_key' });
   };
 
-  const toggleManualAccordion = () => {
-    setShowManualKey((open) => {
+  const toggleFallbackPanel = () => {
+    setShowFallbackPanel((open) => {
       const next = !open;
       if (next) {
         requestAnimationFrame(() => manualInputRef.current?.focus());
@@ -697,45 +1080,108 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
             <strong>veridex<span>.</span></strong>
           </div>
 
-          <div className="auth-form-heading !mb-6">
+          <div className="auth-form-heading !mb-5">
             <span className="auth-form-eyebrow">Workspace access</span>
-            <h2>Sign in to Veridex</h2>
-            <p>Select a workspace role for one-click sign-in, or authenticate with a custom API key.</p>
+            <h2>{authMode === 'signup' ? 'Create your account' : 'Welcome back'}</h2>
+            <p>
+              {authMode === 'signup'
+                ? 'Launch an isolated personal workspace with cited evidence tracing.'
+                : 'Sign in to access your Veridex workspace and investigation traces.'}
+            </p>
           </div>
 
-          {wakingNotice && !error && (
-            <div
-              role="status"
-              aria-live="polite"
-              className={`mb-5 flex items-center gap-2.5 rounded-xl border px-3.5 py-3 text-xs leading-relaxed ${
-                isLight
-                  ? 'border-amber-200 bg-amber-50/90 text-amber-900'
-                  : 'border-amber-400/25 bg-amber-500/[0.08] text-amber-100'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className="h-2 w-2 shrink-0 rounded-full bg-amber-400 animate-pulse shadow-[0_0_8px_rgba(251,191,36,0.75)]"
-              />
-              <p className="m-0 min-w-0 flex-1 font-medium">{wakingNotice}</p>
-              <button
-                type="button"
-                onClick={handleCancelWakeRetry}
-                className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
+          <div
+            aria-hidden={!showWakeBanner}
+            className={`grid transition-all duration-300 ease-out ${
+              showWakeBanner
+                ? 'mb-4 grid-rows-[1fr] opacity-100'
+                : 'pointer-events-none invisible mb-0 grid-rows-[0fr] opacity-0'
+            }`}
+          >
+            <div className="min-h-0 overflow-hidden">
+              <div
+                role={showWakeBanner ? 'status' : undefined}
+                aria-live={showWakeBanner ? 'polite' : undefined}
+                className={`relative overflow-hidden rounded-xl border px-3.5 py-3 backdrop-blur-md transition-colors ${
                   isLight
-                    ? 'text-amber-800 hover:bg-amber-100'
-                    : 'text-amber-200/80 hover:bg-amber-400/10 hover:text-amber-100'
+                    ? 'border-indigo-200/90 bg-gradient-to-br from-indigo-50/90 via-white/90 to-amber-50/75 text-slate-800 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]'
+                    : 'border-indigo-400/25 bg-[linear-gradient(135deg,rgba(99,102,241,0.12),rgba(245,158,11,0.06))] text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
                 }`}
               >
-                Cancel
-              </button>
+                <div className="flex items-start gap-3">
+                  <span
+                    className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${
+                      isLight
+                        ? 'border-indigo-200/90 bg-indigo-100/70 text-indigo-600'
+                        : 'border-indigo-400/25 bg-indigo-500/15 text-amber-300'
+                    }`}
+                  >
+                    <SpinnerIcon className="h-3.5 w-3.5" />
+                  </span>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <p
+                        className={`m-0 text-xs font-semibold leading-snug ${
+                          isLight ? 'text-slate-900' : 'text-slate-100'
+                        }`}
+                      >
+                        Waking up Veridex Cloud Server...
+                      </p>
+                      <span
+                        aria-label={`Elapsed wake time ${wakeElapsedSeconds} seconds`}
+                        className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums leading-none ${
+                          isLight
+                            ? 'border-indigo-200/90 bg-indigo-50 text-indigo-700'
+                            : 'border-indigo-400/25 bg-indigo-500/10 text-indigo-200'
+                        }`}
+                      >
+                        {wakeElapsedSeconds}s
+                      </span>
+                    </div>
+
+                    <p
+                      className={`m-0 mt-1 text-[11.5px] leading-relaxed ${
+                        isLight ? 'text-slate-600' : 'text-slate-300/85'
+                      }`}
+                    >
+                      Our free-tier backend sleeps when idle (~20–40s to wake). You can sign in now and we&apos;ll open your workspace automatically.
+                    </p>
+
+                    {isColdStartRetrying && (
+                      <div className="mt-2 flex items-center justify-end">
+                        <button
+                          type="button"
+                          onClick={handleCancelWakeRetry}
+                          className={`rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
+                            isLight
+                              ? 'text-indigo-700 hover:bg-indigo-100/80'
+                              : 'text-indigo-200/85 hover:bg-indigo-400/15 hover:text-indigo-100'
+                          }`}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  aria-hidden="true"
+                  className={`absolute inset-x-0 bottom-0 h-[2px] overflow-hidden ${
+                    isLight ? 'bg-indigo-100' : 'bg-white/[0.06]'
+                  }`}
+                >
+                  <span className="auth-wake-progress-bar block h-full w-2/5 rounded-full" />
+                </div>
+              </div>
             </div>
-          )}
+          </div>
 
           {error && (
             <div
               role="alert"
-              className={`mb-5 flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs leading-relaxed ${
+              className={`mb-4 flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs leading-relaxed ${
                 isLight
                   ? 'border-rose-200 bg-rose-50 text-rose-800'
                   : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
@@ -758,180 +1204,367 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
             </div>
           )}
 
-          <div className="space-y-2.5" role="group" aria-label="Workspace role sign-in">
-            {WORKSPACE_PROFILES.map((profile) => {
-              const accent = ACCENT_STYLES[profile.accent];
-              const isLoading = loadingTarget === profile.id;
-              const isDimmed = isAuthenticating && !isLoading;
+          {infoMessage && (
+            <div
+              role="status"
+              className={`mb-4 flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs leading-relaxed ${
+                isLight
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+              }`}
+            >
+              <CheckCircleIcon
+                className={`mt-0.5 shrink-0 ${isLight ? 'text-emerald-600' : 'text-emerald-300'}`}
+              />
+              <div className="min-w-0 flex-1">
+                <p className="m-0 font-medium">{infoMessage}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInfoMessage('')}
+                aria-label="Dismiss message"
+                className={`shrink-0 rounded p-0.5 text-sm leading-none transition-opacity hover:opacity-100 ${
+                  isLight ? 'text-emerald-700 opacity-65' : 'text-emerald-200 opacity-65'
+                }`}
+              >
+                ×
+              </button>
+            </div>
+          )}
 
-              return (
-                <button
-                  key={profile.id}
-                  type="button"
-                  disabled={isAuthenticating}
-                  aria-busy={isLoading}
-                  onClick={() => handleProfileSignIn(profile)}
-                  className={`group relative flex w-full items-center gap-3.5 overflow-hidden rounded-xl border px-4 py-3.5 text-left transition-all duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 ${
-                    isLoading
-                      ? isLight
-                        ? accent.lightActive
-                        : accent.darkActive
-                      : isLight
-                        ? 'border-slate-200/90 bg-white hover:border-indigo-300 hover:bg-slate-50/90'
-                        : 'border-white/[0.08] bg-[#10182b]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] hover:border-indigo-400/30 hover:bg-[#141e35]/90'
-                  } ${
-                    isDimmed
-                      ? 'cursor-not-allowed opacity-50'
-                      : isLoading
-                        ? 'cursor-wait'
-                        : 'cursor-pointer'
-                  }`}
-                >
-                  {!isLight && (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_88%_50%,rgba(129,101,238,0.12),transparent_65%)] opacity-0 transition-opacity duration-200 group-hover:opacity-100"
-                    />
-                  )}
-
-                  <span
-                    className={`relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border font-mono text-[11.5px] font-semibold tracking-wider transition-colors duration-150 ${
-                      isLight ? accent.lightAvatar : accent.darkAvatar
-                    }`}
-                  >
-                    {isLoading ? <SpinnerIcon /> : profile.initials}
-                  </span>
-
-                  <span className="relative z-10 min-w-0 flex-1">
-                    <span className="flex flex-wrap items-center gap-2">
-                      <strong
-                        className={`text-[13.5px] font-semibold tracking-tight ${
-                          isLight ? 'text-slate-900' : 'text-slate-100'
-                        }`}
-                      >
-                        {profile.title}
-                      </strong>
-                      <span
-                        className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium leading-none tracking-tight ${
-                          isLight ? accent.lightBadge : accent.darkBadge
-                        }`}
-                      >
-                        {profile.badge}
-                      </span>
-                    </span>
-                    <small
-                      className={`mt-1 block font-mono text-[11px] leading-snug tracking-[-0.01em] ${
-                        isLight ? 'text-slate-500' : 'text-slate-400'
-                      }`}
-                    >
-                      {isLoading
-                        ? wakingNotice
-                          ? 'Waiting for gateway wake-up…'
-                          : 'Verifying workspace access…'
-                        : profile.description}
-                    </small>
-                  </span>
-
-                  <span
-                    className={`relative z-10 shrink-0 transition-transform duration-150 ${
-                      isLoading
-                        ? isLight
-                          ? 'text-indigo-600'
-                          : 'text-indigo-300'
-                        : `${isLight ? 'text-slate-400 group-hover:text-indigo-600' : 'text-slate-500 group-hover:text-indigo-300'} group-hover:translate-x-1`
-                    }`}
-                  >
-                    {isLoading ? null : <ArrowRightIcon />}
-                  </span>
-                </button>
-              );
-            })}
+          <div
+            className="auth-mode-switch !mb-4"
+            role="tablist"
+            aria-label="Authentication mode"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={authMode === 'signin'}
+              disabled={isAuthenticating}
+              className={authMode === 'signin' ? 'active' : ''}
+              onClick={() => handleModeSwitch('signin')}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={authMode === 'signup'}
+              disabled={isAuthenticating}
+              className={authMode === 'signup' ? 'active' : ''}
+              onClick={() => handleModeSwitch('signup')}
+            >
+              Create Account
+            </button>
           </div>
 
+          <button
+            type="button"
+            disabled={isAuthenticating}
+            onClick={handleGoogleSignIn}
+            className={`auth-google-button ${isLight ? 'is-light' : ''}`}
+          >
+            {loadingTarget === 'google' || loadingTarget === 'oauth' ? (
+              <>
+                <SpinnerIcon className="h-4 w-4 shrink-0" />
+                <span>
+                  {loadingTarget === 'oauth'
+                    ? wakingNotice || 'Setting up your workspace…'
+                    : 'Redirecting to Google…'}
+                </span>
+              </>
+            ) : (
+              <>
+                <GoogleIcon className="shrink-0" />
+                <span>Continue with Google</span>
+              </>
+            )}
+          </button>
+
+          <div className={`auth-divider ${isLight ? 'is-light' : ''}`} aria-hidden="true">
+            <span>or continue with email</span>
+          </div>
+
+          <form className="auth-form" onSubmit={handleEmailAuthSubmit} noValidate>
+            {authMode === 'signup' && (
+              <label className="auth-field" htmlFor="auth-full-name">
+                <span>Full name</span>
+                <input
+                  id="auth-full-name"
+                  type="text"
+                  autoComplete="name"
+                  disabled={isAuthenticating}
+                  value={fullName}
+                  onChange={(event) => setFullName(event.target.value)}
+                  placeholder="Alex Rivera"
+                />
+              </label>
+            )}
+
+            <label className="auth-field" htmlFor="auth-email">
+              <span>Email address</span>
+              <input
+                id="auth-email"
+                type="email"
+                autoComplete="email"
+                disabled={isAuthenticating}
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="you@company.com"
+              />
+            </label>
+
+            <label className="auth-field" htmlFor="auth-password">
+              <span className="flex items-center justify-between gap-2">
+                <span>Password</span>
+                {authMode === 'signup' && (
+                  <small className="font-normal text-[10px] opacity-70">Min. 8 characters</small>
+                )}
+              </span>
+              <span className="auth-password-wrap">
+                <input
+                  id="auth-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
+                  disabled={isAuthenticating}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder={authMode === 'signup' ? 'Create a strong password' : 'Enter your password'}
+                />
+                <button
+                  type="button"
+                  disabled={isAuthenticating}
+                  onClick={() => setShowPassword((visible) => !visible)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </span>
+            </label>
+
+            <button
+              className="auth-submit-button !mt-1 inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
+              type="submit"
+              disabled={isAuthenticating}
+            >
+              {loadingTarget === 'email' || loadingTarget === 'session' ? (
+                <>
+                  <SpinnerIcon className="h-4 w-4 shrink-0" />
+                  <span className="auth-submit-loading-text">
+                    {showWakeBanner && isColdStartRetrying
+                      ? 'Waking server · opening workspace...'
+                      : authMode === 'signup'
+                        ? 'Creating account…'
+                        : 'Signing in…'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  {authMode === 'signup' ? 'Create Account' : 'Sign In'}{' '}
+                  <span className="auth-submit-arrow">→</span>
+                </>
+              )}
+            </button>
+          </form>
+
+          {/* Subtle Demo Workspace CTA for mentors & visitors + collapsible role/API key drawer */}
           <div
             className={`mt-5 border-t pt-4 ${
               isLight ? 'border-slate-200/80' : 'border-white/[0.08]'
             }`}
           >
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span
+                className={`text-[11.5px] ${
+                  isLight ? 'text-slate-600' : 'text-slate-400'
+                }`}
+              >
+                Just reviewing Veridex?
+              </span>
+              <button
+                type="button"
+                disabled={isAuthenticating}
+                onClick={handleQuickDemoSignIn}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${
+                  isLight
+                    ? 'text-indigo-700 hover:bg-indigo-50'
+                    : 'text-indigo-300 hover:bg-indigo-500/10 hover:text-indigo-200'
+                }`}
+              >
+                {loadingTarget === 'demo-quick' ? (
+                  <>
+                    <SpinnerIcon className="h-3 w-3 shrink-0" />
+                    <span>Opening demo…</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Try Demo Workspace</span>
+                    <ArrowRightIcon className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </button>
+            </div>
+
             <button
               type="button"
-              aria-expanded={showManualKey}
-              aria-controls="manual-api-key-panel"
-              onClick={toggleManualAccordion}
-              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
+              aria-expanded={showFallbackPanel}
+              aria-controls="demo-and-api-key-panel"
+              onClick={toggleFallbackPanel}
+              className={`mt-2 flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-[11.5px] font-medium transition-colors ${
                 isLight
-                  ? 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
+                  ? 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                  : 'text-slate-400/90 hover:bg-white/[0.04] hover:text-slate-200'
               }`}
             >
               <span className="inline-flex items-center gap-2">
                 <KeyIcon className={isLight ? 'text-slate-500' : 'text-slate-400'} />
-                Or sign in with a custom API key
+                Explore Demo Workspace / Custom API Key
               </span>
-              <ChevronIcon open={showManualKey} />
+              <ChevronIcon open={showFallbackPanel} />
             </button>
 
-            {showManualKey && (
-              <form
-                id="manual-api-key-panel"
-                className="mt-3 space-y-3"
-                onSubmit={handleManualSubmit}
-              >
-                <label className="auth-field" htmlFor="auth-api-key">
-                  <span className="font-mono text-[10.5px] uppercase tracking-[0.08em]">
-                    API key
-                  </span>
-                  <span className="auth-password-wrap">
-                    <input
-                      ref={manualInputRef}
-                      id="auth-api-key"
-                      className="font-mono"
-                      type={showApiKeyValue ? 'text' : 'password'}
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={isAuthenticating}
-                      value={customApiKey}
-                      onChange={(event) => setCustomApiKey(event.target.value)}
-                      placeholder="Enter your X-API-Key"
-                    />
-                    <button
-                      type="button"
-                      disabled={isAuthenticating}
-                      onClick={() => setShowApiKeyValue((visible) => !visible)}
-                      aria-label={showApiKeyValue ? 'Hide API key' : 'Show API key'}
-                    >
-                      {showApiKeyValue ? 'Hide' : 'Show'}
-                    </button>
-                  </span>
-                </label>
+            {showFallbackPanel && (
+              <div id="demo-and-api-key-panel" className="mt-3 space-y-3">
+                <div className="space-y-2" role="group" aria-label="Demo workspace roles">
+                  {WORKSPACE_PROFILES.map((profile) => {
+                    const accent = ACCENT_STYLES[profile.accent];
+                    const isLoading = loadingTarget === profile.id;
+                    const isDimmed = isAuthenticating && !isLoading;
 
-                <button
-                  className="auth-submit-button !mt-1 inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
-                  type="submit"
-                  disabled={isAuthenticating}
+                    return (
+                      <button
+                        key={profile.id}
+                        type="button"
+                        disabled={isAuthenticating}
+                        aria-busy={isLoading}
+                        onClick={() => handleProfileSignIn(profile)}
+                        className={`group relative flex w-full items-center gap-3 overflow-hidden rounded-xl border px-3.5 py-2.5 text-left transition-all duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 ${
+                          isLoading
+                            ? isLight
+                              ? accent.lightActive
+                              : accent.darkActive
+                            : isLight
+                              ? 'border-slate-200/90 bg-white hover:border-indigo-300 hover:bg-slate-50/90'
+                              : 'border-white/[0.08] bg-[#10182b]/75 hover:border-indigo-400/30 hover:bg-[#141e35]/90'
+                        } ${
+                          isDimmed
+                            ? 'cursor-not-allowed opacity-50'
+                            : isLoading
+                              ? 'cursor-wait'
+                              : 'cursor-pointer'
+                        }`}
+                      >
+                        <span
+                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-mono text-[10.5px] font-semibold tracking-wider ${
+                            isLight ? accent.lightAvatar : accent.darkAvatar
+                          }`}
+                        >
+                          {profile.initials}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <strong
+                              className={`text-[12px] font-semibold tracking-tight ${
+                                isLight ? 'text-slate-900' : 'text-slate-100'
+                              }`}
+                            >
+                              {profile.title}
+                            </strong>
+                            <span
+                              className={`inline-flex items-center rounded-full border px-1.5 py-0.5 font-mono text-[9.5px] font-medium leading-none ${
+                                isLight ? accent.lightBadge : accent.darkBadge
+                              }`}
+                            >
+                              {profile.badge}
+                            </span>
+                          </span>
+                          <small
+                            className={`mt-0.5 block font-mono text-[10.5px] leading-snug ${
+                              isLight ? 'text-slate-500' : 'text-slate-400'
+                            }`}
+                          >
+                            {isLoading ? 'Verifying workspace access…' : profile.description}
+                          </small>
+                        </span>
+                        <span className={isLight ? 'text-slate-400' : 'text-slate-500'}>
+                          {isLoading ? <SpinnerIcon className="h-3.5 w-3.5" /> : <ArrowRightIcon className="h-3.5 w-3.5" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <form
+                  className={`space-y-2.5 border-t pt-3 ${
+                    isLight ? 'border-slate-200/80' : 'border-white/[0.07]'
+                  }`}
+                  onSubmit={handleManualSubmit}
                 >
-                  {loadingTarget === 'manual' ? (
-                    <>
-                      <SpinnerIcon />
-                      <span>Verifying key…</span>
-                    </>
-                  ) : (
-                    <>
-                      Sign In <span>→</span>
-                    </>
-                  )}
-                </button>
-              </form>
+                  <label className="auth-field" htmlFor="auth-api-key">
+                    <span className="font-mono text-[10.5px] uppercase tracking-[0.08em]">
+                      Custom API key
+                    </span>
+                    <span className="auth-password-wrap">
+                      <input
+                        ref={manualInputRef}
+                        id="auth-api-key"
+                        className="font-mono"
+                        type={showApiKeyValue ? 'text' : 'password'}
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={isAuthenticating}
+                        value={customApiKey}
+                        onChange={(event) => setCustomApiKey(event.target.value)}
+                        placeholder="Enter your X-API-Key"
+                      />
+                      <button
+                        type="button"
+                        disabled={isAuthenticating}
+                        onClick={() => setShowApiKeyValue((visible) => !visible)}
+                        aria-label={showApiKeyValue ? 'Hide API key' : 'Show API key'}
+                      >
+                        {showApiKeyValue ? 'Hide' : 'Show'}
+                      </button>
+                    </span>
+                  </label>
+
+                  <button
+                    className="auth-submit-button !mt-1 inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
+                    type="submit"
+                    disabled={isAuthenticating}
+                  >
+                    {loadingTarget === 'manual' ? (
+                      <>
+                        <SpinnerIcon className="h-4 w-4 shrink-0" />
+                        <span className="auth-submit-loading-text">
+                          {showWakeBanner
+                            ? 'Waking server · signing you in automatically...'
+                            : 'Verifying key…'}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        Sign In with Key <span className="auth-submit-arrow">→</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+              </div>
             )}
           </div>
 
           <div
             role="status"
             aria-live="polite"
-            className={`mt-5 flex items-center gap-2 rounded-lg border px-3 py-2 font-mono text-[10.5px] ${
-              isLight
-                ? 'border-slate-200/80 bg-slate-50/80 text-slate-600'
-                : 'border-white/[0.07] bg-white/[0.02] text-slate-400'
+            className={`mt-4 flex items-center gap-2 rounded-lg border px-3 py-2 font-mono text-[10.5px] transition-colors duration-300 ${
+              gatewayStatus === 'ready'
+                ? isLight
+                  ? 'border-emerald-200/90 bg-emerald-50/75 text-emerald-800'
+                  : 'border-emerald-400/20 bg-emerald-500/[0.06] text-emerald-200'
+                : isLight
+                  ? 'border-slate-200/80 bg-slate-50/80 text-slate-600'
+                  : 'border-white/[0.07] bg-white/[0.02] text-slate-400'
             }`}
           >
             {gatewayStatus === 'ready' ? (
@@ -940,7 +1573,7 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
                   aria-hidden="true"
                   className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#54d9aa] shadow-[0_0_8px_rgba(84,217,170,0.75)]"
                 />
-                <span className={isLight ? 'font-medium text-slate-700' : 'font-medium text-slate-200'}>
+                <span className={isLight ? 'font-medium text-emerald-800' : 'font-medium text-emerald-200'}>
                   Verified via Gateway · Ready
                 </span>
               </>
