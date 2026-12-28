@@ -175,6 +175,52 @@ export function clearAuthSession() {
   setStoredWorkspaces(null);
 }
 
+export function getStoredAuthSession() {
+  const mode = getAuthMode();
+  if (!mode) return null;
+
+  const user = getStoredUser();
+  const workspaces = getStoredWorkspaces();
+  const storedWorkspace = getStoredWorkspace();
+  const activeWorkspaceId =
+    getActiveWorkspaceId() || storedWorkspace?.id || workspaces[0]?.id || '';
+  const workspace =
+    workspaces.find((ws) => ws.id === activeWorkspaceId) ||
+    storedWorkspace ||
+    workspaces[0] ||
+    null;
+
+  if (mode === 'supabase') {
+    const accessToken = getAccessToken();
+    if (!accessToken) return null;
+    return {
+      mode: 'supabase',
+      accessToken,
+      user,
+      workspace,
+      workspaces,
+      activeWorkspaceId: workspace?.id || activeWorkspaceId,
+    };
+  }
+
+  if (mode === 'demo' || mode === 'api_key') {
+    const storedApiKey =
+      readStorage(globalThis.sessionStorage, API_KEY_STORAGE_KEY) ||
+      readStorage(globalThis.localStorage, API_KEY_STORAGE_KEY);
+    if (!storedApiKey) return null;
+    return {
+      mode,
+      apiKey: storedApiKey,
+      user,
+      workspace,
+      workspaces,
+      activeWorkspaceId: workspace?.id || activeWorkspaceId,
+    };
+  }
+
+  return null;
+}
+
 export class ApiError extends Error {
   constructor(message, { status, code, requestId, details } = {}) {
     super(message);

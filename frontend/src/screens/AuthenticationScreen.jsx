@@ -126,6 +126,44 @@ function clearOAuthErrorFromUrl() {
   }
 }
 
+function isPasswordRecoveryUrl() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const hashRaw = window.location.hash ? window.location.hash.replace(/^#/, '') : '';
+    const hashParams = new URLSearchParams(hashRaw);
+    const queryParams = new URLSearchParams(window.location.search);
+    return (
+      hashParams.get('type') === 'recovery' ||
+      queryParams.get('type') === 'recovery'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function clearRecoveryFromUrl() {
+  if (typeof window === 'undefined' || !window.history?.replaceState) return;
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('type');
+    url.searchParams.delete('code');
+    url.searchParams.delete('token_hash');
+    const hashRaw = url.hash ? url.hash.replace(/^#/, '') : '';
+    const hasRecoveryOrToken =
+      /(?:^|&)(type=recovery|access_token=|refresh_token=|expires_at=|expires_in=|token_type=)/.test(
+        hashRaw,
+      );
+    const cleanHash = hasRecoveryOrToken ? '' : url.hash;
+    window.history.replaceState(
+      window.history.state || {},
+      document.title,
+      `${url.pathname}${url.search}${cleanHash}`,
+    );
+  } catch {
+    // Ignore history API errors.
+  }
+}
+
 function friendlyAuthError(err) {
   const message = err instanceof Error ? err.message : String(err || '');
   if (!message) return 'Authentication failed. Please try again.';
@@ -137,6 +175,12 @@ function friendlyAuthError(err) {
   }
   if (/user already registered/i.test(message)) {
     return 'An account with this email already exists. Switch to Sign In to continue.';
+  }
+  if (/auth session missing/i.test(message) || /session_not_found/i.test(message)) {
+    return 'Your password reset link is invalid or has expired. Please request a new reset link.';
+  }
+  if (/new password should be different/i.test(message)) {
+    return 'Your new password must be different from your previous password.';
   }
   return message;
 }
@@ -623,12 +667,35 @@ function LiveTracePreview({ isLight }) {
   );
 }
 
-function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
-  const [authMode, setAuthMode] = useState('signin'); // 'signin' | 'signup'
+function AuthenticationScreen({
+  Icon,
+  onAuthenticated,
+  onExitRecovery,
+  initialMode = 'signin',
+  theme = 'Dark',
+}) {
+  const [prevInitialMode, setPrevInitialMode] = useState(initialMode);
+  const [authMode, setAuthMode] = useState(() =>
+    initialMode === 'recovery' || isPasswordRecoveryUrl() ? 'recovery' : initialMode,
+  ); // 'signin' | 'signup' | 'forgot' | 'recovery'
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [resetEmailSent, setResetEmailSent] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [passwordResetComplete, setPasswordResetComplete] = useState(false);
+
+  if (initialMode !== prevInitialMode) {
+    setPrevInitialMode(initialMode);
+    if (initialMode === 'recovery') {
+      setAuthMode('recovery');
+      setPasswordResetComplete(false);
+    }
+  }
 
   const [loadingTarget, setLoadingTarget] = useState(null);
   const [error, setError] = useState(() => readOAuthCallbackError());
@@ -644,6 +711,8 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
   const manualInputRef = useRef(null);
   const authAbortRef = useRef(null);
   const bootstrappingTokenRef = useRef('');
+  const recoveryModeRef = useRef(initialMode === 'recovery' || isPasswordRecoveryUrl());
+  const recoverySessionRef = useRef(null);
   const mountedRef = useRef(true);
 
   const isLight = theme === 'Light';
@@ -651,6 +720,8 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
   const isAuthenticating = loadingTarget !== null;
   const isColdStartRetrying = Boolean(wakingNotice);
   const showWakeBanner = gatewayStatus === 'waking' || isColdStartRetrying;
+  const isForgotMode = authMode === 'forgot';
+  const isRecoveryMode = authMode === 'recovery';
 
   useEffect(() => {
     mountedRef.current = true;
@@ -658,6 +729,12 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (initialMode === 'recovery') {
+      recoveryModeRef.current = true;
+    }
+  }, [initialMode]);
 
   useEffect(() => {
     if (!showWakeBanner) return undefined;
@@ -781,12 +858,39 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
           return;
         }
         if (data?.session?.access_token) {
-          bootstrapSupabaseUser(data.session, 'session');
+          if (recoveryModeRef.current) {
+            recoverySessionRef.current = data.session;
+          } else {
+            bootstrapSupabaseUser(data.session, 'session');
+          }
         }
       });
 
       const listener = supabase.auth.onAuthStateChange((event, session) => {
         if (!mountedRef.current) return;
+        if (event === 'PASSWORD_RECOVERY') {
+          recoveryModeRef.current = true;
+          recoverySessionRef.current = session || null;
+          authAbortRef.current?.abort();
+          authAbortRef.current = null;
+          bootstrappingTokenRef.current = '';
+          setLoadingTarget(null);
+          setWakingNotice('');
+          setError('');
+          setInfoMessage('');
+          setPasswordResetComplete(false);
+          setAuthMode('recovery');
+          return;
+        }
+        if (recoveryModeRef.current) {
+          if (
+            (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') &&
+            session?.access_token
+          ) {
+            recoverySessionRef.current = session;
+          }
+          return;
+        }
         if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.access_token) {
           bootstrapSupabaseUser(session, 'oauth');
         }
@@ -892,9 +996,158 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
 
   const handleModeSwitch = (nextMode) => {
     if (isAuthenticating || nextMode === authMode) return;
+    if (authMode === 'recovery' && nextMode !== 'recovery') {
+      recoveryModeRef.current = false;
+      recoverySessionRef.current = null;
+      setNewPassword('');
+      setConfirmPassword('');
+      setShowNewPassword(false);
+      setShowConfirmPassword(false);
+      setPasswordResetComplete(false);
+      clearRecoveryFromUrl();
+      onExitRecovery?.();
+    }
+    if (nextMode === 'forgot') {
+      setResetEmailSent(false);
+    }
     setAuthMode(nextMode);
     setError('');
     setInfoMessage('');
+  };
+
+  const handleForgotPasswordSubmit = async (event) => {
+    event.preventDefault();
+    if (isAuthenticating) return;
+
+    setError('');
+    setInfoMessage('');
+
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(trimmedEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+
+    if (!supabase || !supabaseReady) {
+      setError(SUPABASE_NOT_CONFIGURED_MESSAGE);
+      return;
+    }
+
+    setLoadingTarget('reset');
+    try {
+      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
+        redirectTo: window.location.origin,
+      });
+      if (resetErr) {
+        setError(friendlyAuthError(resetErr));
+        return;
+      }
+      setResetEmailSent(true);
+      setInfoMessage(
+        `Check your email for a password reset link sent to ${trimmedEmail}. Open the link to set a new password.`,
+      );
+    } catch (err) {
+      setError(friendlyAuthError(err));
+    } finally {
+      if (mountedRef.current) {
+        setLoadingTarget(null);
+      }
+    }
+  };
+
+  const handlePasswordUpdateSubmit = async (event) => {
+    event.preventDefault();
+    if (isAuthenticating) return;
+
+    setError('');
+    setInfoMessage('');
+
+    if (!newPassword) {
+      setError('Please enter a new password.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('Passwords do not match. Please try again.');
+      return;
+    }
+
+    if (!supabase || !supabaseReady) {
+      setError(SUPABASE_NOT_CONFIGURED_MESSAGE);
+      return;
+    }
+
+    setLoadingTarget('recovery-update');
+    try {
+      const { data, error: updateErr } = await supabase.auth.updateUser({
+        password: newPassword,
+      });
+      if (updateErr) {
+        setError(friendlyAuthError(updateErr));
+        return;
+      }
+      if (data?.session?.access_token) {
+        recoverySessionRef.current = data.session;
+      }
+      clearRecoveryFromUrl();
+      setNewPassword('');
+      setConfirmPassword('');
+      setShowNewPassword(false);
+      setShowConfirmPassword(false);
+      setPasswordResetComplete(true);
+      setInfoMessage(
+        'Your password has been updated. Continue into your workspace when ready.',
+      );
+    } catch (err) {
+      setError(friendlyAuthError(err));
+    } finally {
+      if (mountedRef.current) {
+        setLoadingTarget(null);
+      }
+    }
+  };
+
+  const handleContinueAfterReset = async () => {
+    if (isAuthenticating) return;
+    setError('');
+    setInfoMessage('');
+
+    let activeSession = recoverySessionRef.current;
+    if (!activeSession?.access_token && supabase) {
+      setLoadingTarget('recovery-continue');
+      try {
+        const { data, error: sessionErr } = await supabase.auth.getSession();
+        if (sessionErr) {
+          setError(friendlyAuthError(sessionErr));
+          setLoadingTarget(null);
+          return;
+        }
+        activeSession = data?.session || null;
+      } catch (err) {
+        setError(friendlyAuthError(err));
+        setLoadingTarget(null);
+        return;
+      }
+    }
+
+    if (activeSession?.access_token) {
+      recoveryModeRef.current = false;
+      recoverySessionRef.current = null;
+      clearRecoveryFromUrl();
+      await bootstrapSupabaseUser(activeSession, 'recovery-continue');
+      return;
+    }
+
+    recoveryModeRef.current = false;
+    setPasswordResetComplete(false);
+    clearRecoveryFromUrl();
+    onExitRecovery?.();
+    setAuthMode('signin');
+    setInfoMessage('Password updated. Please sign in with your new password.');
+    setLoadingTarget(null);
   };
 
   const handleEmailAuthSubmit = async (event) => {
@@ -1081,12 +1334,32 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
           </div>
 
           <div className="auth-form-heading !mb-5">
-            <span className="auth-form-eyebrow">Workspace access</span>
-            <h2>{authMode === 'signup' ? 'Create your account' : 'Welcome back'}</h2>
+            <span className="auth-form-eyebrow">
+              {isForgotMode
+                ? 'Password recovery'
+                : isRecoveryMode
+                  ? 'Account recovery'
+                  : 'Workspace access'}
+            </span>
+            <h2>
+              {isForgotMode
+                ? 'Reset Password'
+                : isRecoveryMode
+                  ? 'Set New Password'
+                  : authMode === 'signup'
+                    ? 'Create your account'
+                    : 'Welcome back'}
+            </h2>
             <p>
-              {authMode === 'signup'
-                ? 'Launch an isolated personal workspace with cited evidence tracing.'
-                : 'Sign in to access your Veridex workspace and investigation traces.'}
+              {isForgotMode
+                ? 'Enter your email address and we will send you a link to reset your password.'
+                : isRecoveryMode
+                  ? passwordResetComplete
+                    ? 'Your password is all set. Head back into your Veridex workspace.'
+                    : 'Choose a new password for your Veridex account.'
+                  : authMode === 'signup'
+                    ? 'Launch an isolated personal workspace with cited evidence tracing.'
+                    : 'Sign in to access your Veridex workspace and investigation traces.'}
             </p>
           </div>
 
@@ -1232,6 +1505,167 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
             </div>
           )}
 
+          {isForgotMode ? (
+            <>
+              <form className="auth-form" onSubmit={handleForgotPasswordSubmit} noValidate>
+                <label className="auth-field" htmlFor="auth-reset-email">
+                  <span>Email address</span>
+                  <input
+                    id="auth-reset-email"
+                    type="email"
+                    autoComplete="email"
+                    disabled={isAuthenticating}
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    placeholder="you@company.com"
+                  />
+                </label>
+
+                <button
+                  className="auth-submit-button !mt-1 inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
+                  type="submit"
+                  disabled={isAuthenticating}
+                >
+                  {loadingTarget === 'reset' ? (
+                    <>
+                      <SpinnerIcon className="h-4 w-4 shrink-0" />
+                      <span className="auth-submit-loading-text">Sending reset link…</span>
+                    </>
+                  ) : (
+                    <>
+                      {resetEmailSent ? 'Resend Reset Link' : 'Send Reset Link'}{' '}
+                      <span className="auth-submit-arrow">→</span>
+                    </>
+                  )}
+                </button>
+              </form>
+
+              <div className="mt-4 text-center">
+                <button
+                  type="button"
+                  disabled={isAuthenticating}
+                  onClick={() => handleModeSwitch('signin')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${
+                    isLight
+                      ? 'text-indigo-700 hover:bg-indigo-50'
+                      : 'text-indigo-300 hover:bg-indigo-500/10 hover:text-indigo-200'
+                  }`}
+                >
+                  <span aria-hidden="true">←</span>
+                  <span>Back to Sign In</span>
+                </button>
+              </div>
+            </>
+          ) : isRecoveryMode ? (
+            <>
+              {passwordResetComplete ? (
+                <button
+                  type="button"
+                  disabled={isAuthenticating}
+                  onClick={handleContinueAfterReset}
+                  className="auth-submit-button !mt-1 inline-flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {loadingTarget === 'recovery-continue' ? (
+                    <>
+                      <SpinnerIcon className="h-4 w-4 shrink-0" />
+                      <span className="auth-submit-loading-text">Opening workspace…</span>
+                    </>
+                  ) : (
+                    <>
+                      Continue to Workspace <span className="auth-submit-arrow">→</span>
+                    </>
+                  )}
+                </button>
+              ) : (
+                <form className="auth-form" onSubmit={handlePasswordUpdateSubmit} noValidate>
+                  <div className="auth-field">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="auth-new-password">New Password</label>
+                      <small className="font-normal text-[10px] opacity-70">Min. 8 characters</small>
+                    </div>
+                    <span className="auth-password-wrap">
+                      <input
+                        id="auth-new-password"
+                        type={showNewPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        disabled={isAuthenticating}
+                        value={newPassword}
+                        onChange={(event) => setNewPassword(event.target.value)}
+                        placeholder="Create a new password"
+                      />
+                      <button
+                        type="button"
+                        disabled={isAuthenticating}
+                        onClick={() => setShowNewPassword((visible) => !visible)}
+                        aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
+                      >
+                        {showNewPassword ? 'Hide' : 'Show'}
+                      </button>
+                    </span>
+                  </div>
+
+                  <div className="auth-field">
+                    <label htmlFor="auth-confirm-password">Confirm Password</label>
+                    <span className="auth-password-wrap">
+                      <input
+                        id="auth-confirm-password"
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        disabled={isAuthenticating}
+                        value={confirmPassword}
+                        onChange={(event) => setConfirmPassword(event.target.value)}
+                        placeholder="Re-enter your new password"
+                      />
+                      <button
+                        type="button"
+                        disabled={isAuthenticating}
+                        onClick={() => setShowConfirmPassword((visible) => !visible)}
+                        aria-label={
+                          showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
+                        }
+                      >
+                        {showConfirmPassword ? 'Hide' : 'Show'}
+                      </button>
+                    </span>
+                  </div>
+
+                  <button
+                    className="auth-submit-button !mt-1 inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
+                    type="submit"
+                    disabled={isAuthenticating}
+                  >
+                    {loadingTarget === 'recovery-update' ? (
+                      <>
+                        <SpinnerIcon className="h-4 w-4 shrink-0" />
+                        <span className="auth-submit-loading-text">Updating password…</span>
+                      </>
+                    ) : (
+                      <>
+                        Update Password <span className="auth-submit-arrow">→</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+              )}
+
+              <div className="mt-4 text-center">
+                <button
+                  type="button"
+                  disabled={isAuthenticating}
+                  onClick={() => handleModeSwitch('signin')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${
+                    isLight
+                      ? 'text-indigo-700 hover:bg-indigo-50'
+                      : 'text-indigo-300 hover:bg-indigo-500/10 hover:text-indigo-200'
+                  }`}
+                >
+                  <span aria-hidden="true">←</span>
+                  <span>Back to Sign In</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
           <div
             className="auth-mode-switch !mb-4"
             role="tablist"
@@ -1315,13 +1749,26 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
               />
             </label>
 
-            <label className="auth-field" htmlFor="auth-password">
-              <span className="flex items-center justify-between gap-2">
-                <span>Password</span>
-                {authMode === 'signup' && (
+            <div className="auth-field">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="auth-password">Password</label>
+                {authMode === 'signup' ? (
                   <small className="font-normal text-[10px] opacity-70">Min. 8 characters</small>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isAuthenticating}
+                    onClick={() => handleModeSwitch('forgot')}
+                    className={`text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${
+                      isLight
+                        ? 'text-indigo-600 hover:text-indigo-700 hover:underline'
+                        : 'text-indigo-300 hover:text-indigo-200 hover:underline'
+                    }`}
+                  >
+                    Forgot password?
+                  </button>
                 )}
-              </span>
+              </div>
               <span className="auth-password-wrap">
                 <input
                   id="auth-password"
@@ -1341,7 +1788,7 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
                   {showPassword ? 'Hide' : 'Show'}
                 </button>
               </span>
-            </label>
+            </div>
 
             <button
               className="auth-submit-button !mt-1 inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
@@ -1553,6 +2000,8 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
               </div>
             )}
           </div>
+            </>
+          )}
 
           <div
             role="status"

@@ -10,6 +10,8 @@ import { createServer } from 'vite';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(__dirname, '..');
 const screenPath = path.join(frontendRoot, 'src', 'screens', 'AuthenticationScreen.jsx');
+const appPath = path.join(frontendRoot, 'src', 'App.jsx');
+const vercelConfigPath = path.join(frontendRoot, 'vercel.json');
 
 function MockIcon({ name, size = 18 }) {
   return React.createElement('svg', { 'data-icon': name, width: size, height: size });
@@ -246,4 +248,206 @@ test('configures Supabase OAuth, email/password auth, workspace bootstrap, and s
     /Cannot reach Veridex Gateway\. Make sure the backend server is running\./,
   );
   assert.match(source, /Invalid or inactive API key\./);
+});
+
+test('renders Forgot Password link, Reset Password view, and Set New Password recovery view', async () => {
+  const server = await createServer({
+    root: frontendRoot,
+    logLevel: 'silent',
+    server: { middlewareMode: true, hmr: false },
+    appType: 'custom',
+  });
+
+  try {
+    const mod = await server.ssrLoadModule('/src/screens/AuthenticationScreen.jsx');
+    const AuthenticationScreen = mod.default;
+
+    // Sign In form displays Forgot password? link next to Password label
+    const signInHtml = renderToStaticMarkup(
+      React.createElement(AuthenticationScreen, {
+        Icon: MockIcon,
+        theme: 'Dark',
+        onAuthenticated: () => {},
+      }),
+    );
+    assert.match(signInHtml, /<label[^>]*for="auth-password"[^>]*>Password<\/label>/);
+    assert.match(signInHtml, /<button[^>]*>Forgot password\?<\/button>/);
+
+    // Reset Password (forgot) view renders cleanly in Dark and Light themes
+    const forgotDarkHtml = renderToStaticMarkup(
+      React.createElement(AuthenticationScreen, {
+        Icon: MockIcon,
+        theme: 'Dark',
+        initialMode: 'forgot',
+        onAuthenticated: () => {},
+      }),
+    );
+    assert.match(forgotDarkHtml, /Reset Password/);
+    assert.match(forgotDarkHtml, /id="auth-reset-email"/);
+    assert.match(forgotDarkHtml, /Send Reset Link/);
+    assert.match(forgotDarkHtml, /Back to Sign In/);
+    assert.doesNotMatch(forgotDarkHtml, /role="tablist"/);
+    assert.doesNotMatch(forgotDarkHtml, /Continue with Google/);
+    assert.doesNotMatch(forgotDarkHtml, /Try Demo Workspace/);
+
+    const forgotLightHtml = renderToStaticMarkup(
+      React.createElement(AuthenticationScreen, {
+        Icon: MockIcon,
+        theme: 'Light',
+        initialMode: 'forgot',
+        onAuthenticated: () => {},
+      }),
+    );
+    assert.match(forgotLightHtml, /data-theme="Light"/);
+    assert.match(forgotLightHtml, /Reset Password/);
+    assert.match(forgotLightHtml, /Send Reset Link/);
+
+    // Set New Password (recovery) view renders cleanly in Dark and Light themes
+    const recoveryDarkHtml = renderToStaticMarkup(
+      React.createElement(AuthenticationScreen, {
+        Icon: MockIcon,
+        theme: 'Dark',
+        initialMode: 'recovery',
+        onAuthenticated: () => {},
+      }),
+    );
+    assert.match(recoveryDarkHtml, /Set New Password/);
+    assert.match(recoveryDarkHtml, /id="auth-new-password"/);
+    assert.match(recoveryDarkHtml, /id="auth-confirm-password"/);
+    assert.match(recoveryDarkHtml, /Update Password/);
+    assert.match(recoveryDarkHtml, /Back to Sign In/);
+    assert.doesNotMatch(recoveryDarkHtml, /role="tablist"/);
+    assert.doesNotMatch(recoveryDarkHtml, /Continue with Google/);
+    assert.doesNotMatch(recoveryDarkHtml, /Try Demo Workspace/);
+
+    const recoveryLightHtml = renderToStaticMarkup(
+      React.createElement(AuthenticationScreen, {
+        Icon: MockIcon,
+        theme: 'Light',
+        initialMode: 'recovery',
+        onAuthenticated: () => {},
+      }),
+    );
+    assert.match(recoveryLightHtml, /data-theme="Light"/);
+    assert.match(recoveryLightHtml, /Set New Password/);
+    assert.match(recoveryLightHtml, /Update Password/);
+  } finally {
+    await server.close();
+  }
+});
+
+test('configures password recovery API calls, URL hash detection, and validation', async () => {
+  const source = await fs.readFile(screenPath, 'utf8');
+
+  assert.match(
+    source,
+    /supabase\.auth\.resetPasswordForEmail\([^)]*\{\s*redirectTo:\s*window\.location\.origin,?\s*\}\)/s,
+  );
+  assert.match(source, /event === 'PASSWORD_RECOVERY'/);
+  assert.match(source, /get\('type'\) === 'recovery'/);
+  assert.match(source, /supabase\.auth\.updateUser\(\{\s*password:\s*newPassword,?\s*\}\)/s);
+  assert.match(source, /Passwords do not match\. Please try again\./);
+  assert.match(source, /Password must be at least 8 characters long\./);
+  assert.match(source, /Continue to Workspace/);
+  assert.match(source, /Back to Sign In/);
+  assert.match(source, /recoveryModeRef/);
+});
+
+test('getStoredAuthSession restores Supabase and Demo sessions and clears cleanly', async () => {
+  const {
+    clearAuthSession,
+    getStoredAuthSession,
+    persistApiKeySession,
+    persistSupabaseSession,
+  } = await import('../src/services/apiClient.js');
+
+  const store = new Map();
+  const originalLocal = globalThis.localStorage;
+  const originalSession = globalThis.sessionStorage;
+
+  const mockStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+
+  globalThis.localStorage = mockStorage;
+  globalThis.sessionStorage = new Proxy(
+    {},
+    {
+      get: (_t, prop) => {
+        if (prop === 'getItem') return () => null;
+        if (prop === 'setItem') return () => {};
+        if (prop === 'removeItem') return () => {};
+        return undefined;
+      },
+    },
+  );
+
+  try {
+    clearAuthSession();
+    assert.equal(getStoredAuthSession(), null);
+
+    persistSupabaseSession({
+      accessToken: 'jwt.recover.test',
+      user: { id: 'u-42', email: 'dev@veridex.io', full_name: 'Dev User' },
+      workspaces: [{ id: 'ws-42', name: 'core-eng' }],
+      activeWorkspaceId: 'ws-42',
+    });
+
+    const supaSession = getStoredAuthSession();
+    assert.equal(supaSession.mode, 'supabase');
+    assert.equal(supaSession.accessToken, 'jwt.recover.test');
+    assert.equal(supaSession.user.email, 'dev@veridex.io');
+    assert.equal(supaSession.workspace.id, 'ws-42');
+    assert.equal(supaSession.activeWorkspaceId, 'ws-42');
+
+    persistApiKeySession({
+      apiKey: 'vx-dev-prod-core-reviewer',
+      workspace: { id: 'ws-demo', name: 'prod-core' },
+      mode: 'demo',
+      user: { id: 'demo', full_name: 'Demo Reviewer' },
+    });
+
+    const demoSession = getStoredAuthSession();
+    assert.equal(demoSession.mode, 'demo');
+    assert.equal(demoSession.apiKey, 'vx-dev-prod-core-reviewer');
+    assert.equal(demoSession.workspace.name, 'prod-core');
+
+    clearAuthSession();
+    assert.equal(getStoredAuthSession(), null);
+  } finally {
+    globalThis.localStorage = originalLocal;
+    globalThis.sessionStorage = originalSession;
+  }
+});
+
+test('App.jsx syncs Workbench routes with browser history and vercel.json configures SPA rewrites', async () => {
+  const [appSource, vercelRaw] = await Promise.all([
+    fs.readFile(appPath, 'utf8'),
+    fs.readFile(vercelConfigPath, 'utf8'),
+  ]);
+
+  assert.match(appSource, /getStoredAuthSession/);
+  assert.match(appSource, /window\.history\.pushState/);
+  assert.match(appSource, /window\.history\.replaceState/);
+  assert.match(appSource, /window\.addEventListener\('popstate'/);
+  assert.match(appSource, /event === 'PASSWORD_RECOVERY'/);
+  assert.match(appSource, /'\/dashboard'/);
+  assert.match(appSource, /'\/ingestion'/);
+  assert.match(appSource, /'\/query'/);
+  assert.match(appSource, /'\/traces'/);
+  assert.match(appSource, /'\/evals'/);
+  assert.match(appSource, /'\/admin'/);
+  assert.match(appSource, /'\/settings'/);
+  assert.match(appSource, /'\/login'/);
+
+  const vercelConfig = JSON.parse(vercelRaw);
+  assert.equal(Array.isArray(vercelConfig.rewrites), true);
+  assert.equal(
+    vercelConfig.rewrites.some(
+      (rule) => rule.source === '/(.*)' && rule.destination === '/index.html',
+    ),
+    true,
+  );
 });

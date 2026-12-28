@@ -1,14 +1,147 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 import IngestionScreen from './screens/IngestionScreen.jsx';
 import QueryWorkspaceScreen from './screens/QueryWorkspaceScreen.jsx';
 import {
   clearAuthSession,
+  getStoredAuthSession,
   setAccessToken,
   setActiveWorkspaceId,
   setStoredWorkspace,
 } from './services/apiClient.js';
 import { supabase } from './services/supabaseClient.js';
+
+const SIGN_IN_PAGE = 'Sign in';
+const DEFAULT_AUTHENTICATED_PAGE = 'Dashboard';
+
+const PAGE_TO_PATH = {
+  [SIGN_IN_PAGE]: '/login',
+  Dashboard: '/dashboard',
+  'Knowledge Ingestion': '/ingestion',
+  'Query Workspace': '/query',
+  'Trace Inspector': '/traces',
+  Evaluations: '/evals',
+  'Workspace Admin': '/admin',
+  Settings: '/settings',
+};
+
+const PATH_TO_PAGE = {
+  '/': DEFAULT_AUTHENTICATED_PAGE,
+  '/login': SIGN_IN_PAGE,
+  '/dashboard': 'Dashboard',
+  '/ingestion': 'Knowledge Ingestion',
+  '/query': 'Query Workspace',
+  '/traces': 'Trace Inspector',
+  '/evals': 'Evaluations',
+  '/admin': 'Workspace Admin',
+  '/settings': 'Settings',
+};
+
+function normalizePathname(pathname) {
+  const cleaned = String(pathname || '/').trim().replace(/\/+$/, '');
+  if (!cleaned) return '/';
+  return cleaned.startsWith('/') ? cleaned.toLowerCase() : `/${cleaned.toLowerCase()}`;
+}
+
+function getPageFromPathname(pathname) {
+  return PATH_TO_PAGE[normalizePathname(pathname)] || null;
+}
+
+function getPathForPage(page) {
+  return PAGE_TO_PATH[page] || '/dashboard';
+}
+
+function isPasswordRecoveryUrl() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const hashRaw = window.location.hash ? window.location.hash.replace(/^#/, '') : '';
+    const hashParams = new URLSearchParams(hashRaw);
+    const queryParams = new URLSearchParams(window.location.search);
+    return (
+      hashParams.get('type') === 'recovery' ||
+      queryParams.get('type') === 'recovery'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function hasOAuthCallbackInUrl() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const hashRaw = window.location.hash ? window.location.hash.replace(/^#/, '') : '';
+    const hashParams = new URLSearchParams(hashRaw);
+    const queryParams = new URLSearchParams(window.location.search);
+    return Boolean(
+      hashParams.get('access_token') ||
+        hashParams.get('refresh_token') ||
+        hashParams.get('error') ||
+        hashParams.get('error_description') ||
+        queryParams.get('code') ||
+        queryParams.get('error') ||
+        queryParams.get('error_description'),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function hasAuthErrorInUrl() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const hashRaw = window.location.hash ? window.location.hash.replace(/^#/, '') : '';
+    const hashParams = new URLSearchParams(hashRaw);
+    const queryParams = new URLSearchParams(window.location.search);
+    return Boolean(
+      hashParams.get('error') ||
+        hashParams.get('error_description') ||
+        queryParams.get('error') ||
+        queryParams.get('error_description'),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function getInitialAppState() {
+  const storedSession = getStoredAuthSession();
+  const recoveryUrl = isPasswordRecoveryUrl();
+
+  if (recoveryUrl) {
+    return {
+      authSession: storedSession,
+      activePage: SIGN_IN_PAGE,
+      isPasswordRecovery: true,
+    };
+  }
+
+  if (hasAuthErrorInUrl()) {
+    return {
+      authSession: null,
+      activePage: SIGN_IN_PAGE,
+      isPasswordRecovery: false,
+    };
+  }
+
+  if (!storedSession) {
+    return {
+      authSession: null,
+      activePage: SIGN_IN_PAGE,
+      isPasswordRecovery: false,
+    };
+  }
+
+  const pageFromPath =
+    typeof window !== 'undefined' ? getPageFromPathname(window.location.pathname) : null;
+  const initialPage =
+    pageFromPath && pageFromPath !== SIGN_IN_PAGE ? pageFromPath : DEFAULT_AUTHENTICATED_PAGE;
+
+  return {
+    authSession: storedSession,
+    activePage: initialPage,
+    isPasswordRecovery: false,
+  };
+}
 
 const EvaluationScreen = lazy(() => import('./screens/EvaluationScreen.jsx'));
 const SettingsScreen = lazy(() => import('./screens/SettingsScreen.jsx'));
@@ -98,8 +231,10 @@ function UserAvatar({ user, initials, className = '' }) {
 }
 
 function App() {
-  const [activePage, setActivePage] = useState('Sign in');
-  const [authSession, setAuthSession] = useState(null);
+  const [initialAppState] = useState(getInitialAppState);
+  const [activePage, setActivePage] = useState(initialAppState.activePage);
+  const [authSession, setAuthSession] = useState(initialAppState.authSession);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(initialAppState.isPasswordRecovery);
   const [search, setSearch] = useState('');
   const [activeTheme, setActiveTheme] = useState('Dark');
   const [showNotifications, setShowNotifications] = useState(false);
@@ -109,6 +244,35 @@ function App() {
   const [workspaceSettings, setWorkspaceSettings] = useState(null);
   const [selectedQuery, setSelectedQuery] = useState(null);
   const [retryMessage, setRetryMessage] = useState('');
+
+  const authSessionRef = useRef(authSession);
+  const isPasswordRecoveryRef = useRef(isPasswordRecovery);
+
+  useEffect(() => {
+    authSessionRef.current = authSession;
+  }, [authSession]);
+
+  useEffect(() => {
+    isPasswordRecoveryRef.current = isPasswordRecovery;
+  }, [isPasswordRecovery]);
+
+  const navigateToPage = useCallback((nextPage, { replace = false } = {}) => {
+    const targetPage = PAGE_TO_PATH[nextPage] ? nextPage : DEFAULT_AUTHENTICATED_PAGE;
+    const targetPath = getPathForPage(targetPage);
+
+    setActivePage(targetPage);
+
+    if (typeof window !== 'undefined' && window.history) {
+      const currentPath = normalizePathname(window.location.pathname);
+      if (replace) {
+        window.history.replaceState({ page: targetPage }, '', targetPath);
+      } else if (currentPath !== targetPath) {
+        window.history.pushState({ page: targetPage }, '', targetPath);
+      } else if (window.history.state?.page !== targetPage) {
+        window.history.replaceState({ page: targetPage }, '', targetPath);
+      }
+    }
+  }, []);
 
   const currentUser = authSession?.user || null;
   const workspaces = Array.isArray(authSession?.workspaces) ? authSession.workspaces : [];
@@ -134,32 +298,145 @@ function App() {
     [search],
   );
 
+  // Sync initial URL and handle browser Back / Forward navigation.
   useEffect(() => {
-    if (!supabase || authSession?.mode !== 'supabase') return undefined;
+    if (typeof window === 'undefined' || !window.history) return undefined;
+
+    if (!isPasswordRecoveryRef.current && !hasOAuthCallbackInUrl()) {
+      if (authSessionRef.current) {
+        const currentPath = normalizePathname(window.location.pathname);
+        const pageFromPath = getPageFromPathname(currentPath);
+        const targetPage =
+          pageFromPath && pageFromPath !== SIGN_IN_PAGE
+            ? pageFromPath
+            : DEFAULT_AUTHENTICATED_PAGE;
+        const targetPath = getPathForPage(targetPage);
+        window.history.replaceState({ page: targetPage }, '', targetPath);
+      } else if (normalizePathname(window.location.pathname) !== '/login') {
+        window.history.replaceState({ page: SIGN_IN_PAGE }, '', '/login');
+      }
+    }
+
+    const handlePopState = (event) => {
+      const rawPath = window.location.pathname;
+      const targetFromPath = getPageFromPathname(rawPath);
+      const targetFromState = event.state?.page;
+      const resolvedPage =
+        targetFromPath || (PAGE_TO_PATH[targetFromState] ? targetFromState : null);
+
+      if (isPasswordRecoveryRef.current) {
+        setActivePage(SIGN_IN_PAGE);
+        return;
+      }
+
+      if (authSessionRef.current) {
+        if (!resolvedPage || resolvedPage === SIGN_IN_PAGE) {
+          window.history.replaceState({ page: DEFAULT_AUTHENTICATED_PAGE }, '', '/dashboard');
+          setActivePage(DEFAULT_AUTHENTICATED_PAGE);
+          return;
+        }
+        if (normalizePathname(rawPath) === '/') {
+          window.history.replaceState({ page: DEFAULT_AUTHENTICATED_PAGE }, '', '/dashboard');
+        }
+        setShowNotifications(false);
+        setShowProfileMenu(false);
+        setSelectedQuery(null);
+        setActivePage(resolvedPage);
+        return;
+      }
+
+      if (resolvedPage !== SIGN_IN_PAGE) {
+        window.history.replaceState({ page: SIGN_IN_PAGE }, '', '/login');
+      }
+      setActivePage(SIGN_IN_PAGE);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
+
+  // Keep Supabase session fresh and handle PASSWORD_RECOVERY / SIGNED_OUT events.
+  useEffect(() => {
+    if (!supabase) return undefined;
+
+    let cancelled = false;
+
+    if (authSession?.mode === 'supabase' && !isPasswordRecovery) {
+      supabase.auth
+        .getSession()
+        .then(({ data, error }) => {
+          if (cancelled || error || isPasswordRecoveryRef.current) return;
+          if (!data?.session?.access_token) {
+            clearAuthSession();
+            authSessionRef.current = null;
+            setAuthSession(null);
+            setWorkspaceSettings(null);
+            navigateToPage(SIGN_IN_PAGE, { replace: true });
+          } else if (data.session.access_token !== authSessionRef.current?.accessToken) {
+            setAccessToken(data.session.access_token);
+            setAuthSession((current) =>
+              current ? { ...current, accessToken: data.session.access_token } : current,
+            );
+          }
+        })
+        .catch(() => {
+          // Keep stored session on transient offline errors.
+        });
+    }
 
     const listener = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        isPasswordRecoveryRef.current = true;
+        setIsPasswordRecovery(true);
+        setShowProfileMenu(false);
+        setShowNotifications(false);
+        setActivePage(SIGN_IN_PAGE);
+        return;
+      }
+
       if (event === 'SIGNED_OUT') {
-        clearAuthSession();
-        setAuthSession(null);
-        setWorkspaceSettings(null);
-        setActivePage('Sign in');
+        if (authSessionRef.current?.mode === 'supabase') {
+          clearAuthSession();
+          authSessionRef.current = null;
+          isPasswordRecoveryRef.current = false;
+          setAuthSession(null);
+          setWorkspaceSettings(null);
+          setIsPasswordRecovery(false);
+          navigateToPage(SIGN_IN_PAGE, { replace: true });
+        }
       } else if (event === 'TOKEN_REFRESHED' && session?.access_token) {
-        setAccessToken(session.access_token);
-        setAuthSession((current) => (current ? { ...current, accessToken: session.access_token } : current));
+        if (authSessionRef.current?.mode === 'supabase' && !isPasswordRecoveryRef.current) {
+          setAccessToken(session.access_token);
+          setAuthSession((current) =>
+            current ? { ...current, accessToken: session.access_token } : current,
+          );
+        }
       }
     });
 
     return () => {
+      cancelled = true;
       listener?.data?.subscription?.unsubscribe?.();
     };
-  }, [authSession?.mode]);
+  }, [authSession?.mode, isPasswordRecovery, navigateToPage]);
 
   const handleAuthenticated = (session) => {
+    authSessionRef.current = session;
+    isPasswordRecoveryRef.current = false;
     setAuthSession(session);
+    setIsPasswordRecovery(false);
     setWorkspaceSettings(null);
     setShowProfileMenu(false);
     setShowNotifications(false);
-    setActivePage('Dashboard');
+    navigateToPage(DEFAULT_AUTHENTICATED_PAGE, { replace: true });
+  };
+
+  const handleExitRecovery = () => {
+    isPasswordRecoveryRef.current = false;
+    setIsPasswordRecovery(false);
+    navigateToPage(SIGN_IN_PAGE, { replace: true });
   };
 
   const handleSignOut = async () => {
@@ -173,9 +450,12 @@ function App() {
       }
     }
     clearAuthSession();
+    authSessionRef.current = null;
+    isPasswordRecoveryRef.current = false;
     setAuthSession(null);
+    setIsPasswordRecovery(false);
     setWorkspaceSettings(null);
-    setActivePage('Sign in');
+    navigateToPage(SIGN_IN_PAGE, { replace: true });
   };
 
   const handleWorkspaceChange = (nextWorkspaceId) => {
@@ -200,13 +480,15 @@ function App() {
     setRetryMessage(`${job.name} retry queued.`);
   };
 
-  if (activePage === 'Sign in') {
+  if (isPasswordRecovery || !authSession || activePage === SIGN_IN_PAGE) {
     return (
       <Suspense fallback={<div className="auth-loading">Loading Veridex...</div>}>
         <AuthenticationScreen
           Icon={Icon}
           theme={activeTheme}
+          initialMode={isPasswordRecovery ? 'recovery' : 'signin'}
           onAuthenticated={handleAuthenticated}
+          onExitRecovery={handleExitRecovery}
         />
       </Suspense>
     );
@@ -215,7 +497,15 @@ function App() {
   return (
     <div className="app-shell" data-theme={activeTheme}>
       <aside className="sidebar">
-        <a className="brand" href="#dashboard" onClick={() => setActivePage('Dashboard')} aria-label="Veridex dashboard">
+        <a
+          className="brand"
+          href="/dashboard"
+          onClick={(event) => {
+            event.preventDefault();
+            navigateToPage('Dashboard');
+          }}
+          aria-label="Veridex dashboard"
+        >
           <span className="brand-mark"><Icon name="grid" size={19} /></span>
           <span>veridex<span className="brand-period">.</span></span>
         </a>
@@ -233,7 +523,7 @@ function App() {
               className={`nav-item${activePage === item.label ? ' is-active' : ''}`}
               key={item.label}
               type="button"
-              onClick={() => setActivePage(item.label)}
+              onClick={() => navigateToPage(item.label)}
               aria-current={activePage === item.label ? 'page' : undefined}
             >
               <Icon name={item.icon} />
@@ -249,7 +539,7 @@ function App() {
             <div className="progress-track"><span /></div>
             <small>24 of 100 documents indexed</small>
           </div>
-          <button className={`nav-item settings-link${activePage === 'Settings' ? ' is-active' : ''}`} type="button" onClick={() => setActivePage('Settings')} aria-current={activePage === 'Settings' ? 'page' : undefined}>
+          <button className={`nav-item settings-link${activePage === 'Settings' ? ' is-active' : ''}`} type="button" onClick={() => navigateToPage('Settings')} aria-current={activePage === 'Settings' ? 'page' : undefined}>
             <Icon name="settings" /><span>Settings</span>
           </button>
           <div className="profile">
@@ -314,7 +604,7 @@ function App() {
                       <span className="profile-menu-badge">Demo session</span>
                     )}
                   </div>
-                  <button type="button" onClick={() => { setActivePage('Settings'); setShowProfileMenu(false); }}>Workspace settings</button>
+                  <button type="button" onClick={() => { navigateToPage('Settings'); setShowProfileMenu(false); }}>Workspace settings</button>
                   <button type="button" onClick={handleSignOut}>Sign out</button>
                 </div>
               )}
@@ -366,8 +656,8 @@ function App() {
               <p>{workspaceName} <span className="heading-separator">·</span> {activeWorkspaceSlug} <span className="heading-separator">—</span> your Veridex system at a glance.</p>
             </div>
             <div className="quick-actions">
-              <button className="quick-action secondary-action" type="button" onClick={() => setActivePage('Query Workspace')}><Icon name="search" size={15} /> New Query</button>
-              <button className="quick-action primary-action" type="button" onClick={() => setActivePage('Knowledge Ingestion')}><Icon name="file" size={15} /> Upload Documents</button>
+              <button className="quick-action secondary-action" type="button" onClick={() => navigateToPage('Query Workspace')}><Icon name="search" size={15} /> New Query</button>
+              <button className="quick-action primary-action" type="button" onClick={() => navigateToPage('Knowledge Ingestion')}><Icon name="file" size={15} /> Upload Documents</button>
             </div>
           </section>
           {retryMessage && <div className="inline-feedback retry-feedback" role="status">{retryMessage}<button type="button" onClick={() => setRetryMessage('')} aria-label="Dismiss message">×</button></div>}
@@ -385,7 +675,7 @@ function App() {
             <div className="panel investigations-panel">
               <div className="panel-heading">
                 <div><h2>Recent query activity</h2><p>Latest questions from across your workspace</p></div>
-                <button className="text-link" type="button" onClick={() => setActivePage('Query Workspace')}>All queries <Icon name="arrow" size={15} /></button>
+                <button className="text-link" type="button" onClick={() => navigateToPage('Query Workspace')}>All queries <Icon name="arrow" size={15} /></button>
               </div>
               <div className="table-scroll">
                 <table>
@@ -421,7 +711,7 @@ function App() {
             <div className="panel ingestion-panel">
               <div className="panel-heading">
                 <div><h2>Ingestion job queue <span className="count-pill">{ingestionJobs.length}</span></h2><p>Current processing stage and progress</p></div>
-                <button className="text-link" type="button" onClick={() => setActivePage('Knowledge Ingestion')}>View all <Icon name="arrow" size={15} /></button>
+                <button className="text-link" type="button" onClick={() => navigateToPage('Knowledge Ingestion')}>View all <Icon name="arrow" size={15} /></button>
               </div>
               <div className="job-list">{ingestionJobs.map((job) => <IngestionJob key={job.id} job={job} onRetry={retryIngestionJob} canRetry />)}</div>
             </div>
