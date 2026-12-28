@@ -265,6 +265,46 @@ describe('aiConfig.service — CRUD, partial updates, reset & override resolutio
     expect(overrides.embedding_api_key).toBeNull();
   });
 
+  it('auto-activates custom mode when saving a key without explicit mode, and respects explicit platform_default', async () => {
+    // Gemini key without mode -> auto-activates custom
+    const savedGemini = await updateWorkspaceAiConfig(WS_ID, {
+      gemini_api_key: GEMINI_SAMPLE_KEY,
+    });
+    expect(savedGemini.mode).toBe('custom');
+    expect(savedGemini.keys.gemini).toEqual({ configured: true, hint: 'AIza••••3f9a' });
+
+    // Non-destructive switch back to platform_default keeps encrypted key intact
+    const paused = await updateWorkspaceAiConfig(WS_ID, {
+      mode: 'platform_default',
+    });
+    expect(paused.mode).toBe('platform_default');
+    expect(paused.keys.gemini).toEqual({ configured: true, hint: 'AIza••••3f9a' });
+    expect(await getWorkspaceAiOverrides(WS_ID)).toBeNull();
+
+    // One-click switch back to custom immediately re-activates stored key
+    const resumed = await updateWorkspaceAiConfig(WS_ID, {
+      mode: 'custom',
+    });
+    expect(resumed.mode).toBe('custom');
+    expect((await getWorkspaceAiOverrides(WS_ID)).gemini_api_key).toBe(GEMINI_SAMPLE_KEY);
+
+    // Explicit platform_default alongside a new key stores it without activating
+    const explicitDefault = await updateWorkspaceAiConfig(WS_ID, {
+      mode: 'platform_default',
+      groq_api_key: GROQ_SAMPLE_KEY,
+    });
+    expect(explicitDefault.mode).toBe('platform_default');
+    expect(explicitDefault.keys.groq).toEqual({ configured: true, hint: 'gsk_••••9x2z' });
+    expect(await getWorkspaceAiOverrides(WS_ID)).toBeNull();
+
+    // Updating only embedding key without mode also auto-activates custom
+    const embedSaved = await updateWorkspaceAiConfig(WS_ID, {
+      embedding_api_key: EMBED_SAMPLE_KEY,
+    });
+    expect(embedSaved.mode).toBe('custom');
+    expect(embedSaved.keys.embedding).toEqual({ configured: true, hint: 'AIza••••ab7c' });
+  });
+
   it('returns null overrides when mode is platform_default even if keys exist', async () => {
     await updateWorkspaceAiConfig(WS_ID, {
       mode: 'platform_default',
@@ -332,25 +372,35 @@ describe('HTTP /api/v1/settings/ai-config routes & CORS PUT', () => {
     expect((await request(app).post('/api/v1/settings/ai-config/test').send({})).status).toBe(401);
   });
 
-  it('supports GET -> PUT -> partial PUT -> DELETE lifecycle without leaking keys', async () => {
+  it('supports GET -> auto-activating PUT -> non-destructive mode switch -> clear -> DELETE lifecycle', async () => {
     const get1 = await request(app)
       .get('/api/v1/settings/ai-config')
       .set('X-API-Key', RAW_API_KEY);
     expect(get1.status).toBe(200);
     expect(get1.body.mode).toBe('platform_default');
 
+    // Omitting mode when saving a key auto-activates custom mode
     const put1 = await request(app)
       .put('/api/v1/settings/ai-config')
       .set('X-API-Key', RAW_API_KEY)
       .send({
-        mode: 'custom',
         llm_provider: 'auto',
         gemini_api_key: GEMINI_SAMPLE_KEY,
         gemini_model: 'gemini-2.5-flash',
       });
     expect(put1.status).toBe(200);
+    expect(put1.body.mode).toBe('custom');
     expect(put1.body.keys.gemini).toEqual({ configured: true, hint: 'AIza••••3f9a' });
     expect(JSON.stringify(put1.body)).not.toContain(GEMINI_SAMPLE_KEY);
+
+    // Switching to platform_default preserves the encrypted key
+    const pauseRes = await request(app)
+      .put('/api/v1/settings/ai-config')
+      .set('X-API-Key', RAW_API_KEY)
+      .send({ mode: 'platform_default' });
+    expect(pauseRes.status).toBe(200);
+    expect(pauseRes.body.mode).toBe('platform_default');
+    expect(pauseRes.body.keys.gemini).toEqual({ configured: true, hint: 'AIza••••3f9a' });
 
     const put2 = await request(app)
       .put('/api/v1/settings/ai-config')

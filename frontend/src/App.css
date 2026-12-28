@@ -3903,8 +3903,125 @@ td:first-child {
 
 .settings-knowledge-section,
 .settings-status-section,
+.settings-ai-engine-card,
 .settings-byok-section {
   grid-column: 1 / -1;
+}
+
+.settings-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 14px;
+  padding: 4px;
+  border: 1px solid rgba(145, 162, 201, 0.14);
+  border-radius: 10px;
+  background: rgba(8, 14, 27, 0.56);
+}
+
+.settings-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: #8c98b3;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+
+.settings-tab:hover {
+  color: #d6deef;
+}
+
+.settings-tab.is-active {
+  border-color: rgba(153, 135, 255, 0.42);
+  color: #f0edff;
+  background: rgba(130, 105, 255, 0.22);
+}
+
+.settings-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.65);
+}
+
+.settings-ai-engine-card {
+  padding: 15px 17px;
+}
+
+.ai-engine-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.ai-engine-identity {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.ai-engine-copy {
+  min-width: 0;
+}
+
+.ai-engine-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-engine-title-row h2 {
+  margin: 0;
+  color: #e4e9f5;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.ai-engine-copy p {
+  margin: 4px 0 0;
+  color: #7e8ba5;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.ai-engine-controls {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.ai-engine-switch {
+  min-width: 248px;
+}
+
+.ai-engine-configure-btn {
+  white-space: nowrap;
+}
+
+.ai-engine-inline-banner {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
+.byok-help-text {
+  color: #77849d;
+  font-size: 9px;
+  line-height: 1.4;
 }
 
 /* BYOK AI Providers & API Keys */
@@ -4826,8 +4943,18 @@ td:first-child {
 
   .settings-knowledge-section,
   .settings-status-section,
+  .settings-ai-engine-card,
   .settings-byok-section {
     grid-column: auto;
+  }
+
+  .ai-engine-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ai-engine-controls {
+    justify-content: flex-start;
   }
 
   .byok-top-controls,
@@ -8609,19 +8736,26 @@ select.ingestion-input {
   background-color: rgba(39, 155, 164, 0.08);
 }
 
-.app-shell[data-theme="Light"] .byok-segmented {
+.app-shell[data-theme="Light"] .byok-segmented,
+.app-shell[data-theme="Light"] .settings-tabs {
   border-color: rgba(77, 94, 121, 0.18);
   background: #edf1f8;
 }
 
-.app-shell[data-theme="Light"] .byok-segmented button {
+.app-shell[data-theme="Light"] .byok-segmented button,
+.app-shell[data-theme="Light"] .settings-tab {
   color: #55647c;
 }
 
-.app-shell[data-theme="Light"] .byok-segmented button.is-selected {
+.app-shell[data-theme="Light"] .byok-segmented button.is-selected,
+.app-shell[data-theme="Light"] .settings-tab.is-active {
   border-color: rgba(105, 82, 206, 0.34);
   color: #4f3ab0;
   background: #ffffff;
+}
+
+.app-shell[data-theme="Light"] .ai-engine-title-row h2 {
+  color: #1f2d42;
 }
 
 .app-shell[data-theme="Light"] .byok-provider-card,

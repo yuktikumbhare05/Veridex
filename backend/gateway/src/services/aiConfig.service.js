@@ -183,7 +183,19 @@ export async function updateWorkspaceAiConfig(
 ) {
   const existing = await fetchRawRow(workspaceId, db);
 
-  const mode = input.mode ?? existing?.mode ?? 'platform_default';
+  const hasSuppliedKey =
+    normalizeOptionalKey(input.gemini_api_key).length > 0 ||
+    normalizeOptionalKey(input.groq_api_key).length > 0 ||
+    normalizeOptionalKey(input.embedding_api_key).length > 0;
+
+  // Auto-activate 'custom' mode when a user saves a non-empty key unless they
+  // explicitly passed mode: 'platform_default'.
+  const mode =
+    input.mode !== undefined
+      ? input.mode
+      : hasSuppliedKey
+        ? 'custom'
+        : (existing?.mode ?? 'platform_default');
   if (!VALID_MODES.includes(mode)) {
     throw new AppError(422, 'INVALID_MODE', "mode must be 'platform_default' or 'custom'.");
   }

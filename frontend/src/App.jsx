@@ -5,10 +5,12 @@ import QueryWorkspaceScreen from './screens/QueryWorkspaceScreen.jsx';
 import {
   clearAuthSession,
   getStoredAuthSession,
+  getWorkspaceAiConfig,
   setAccessToken,
   setActiveWorkspaceId,
   setStoredWorkspace,
 } from './services/apiClient.js';
+import { getAiEngineSummary, normalizeAiConfigResponse } from './utils/aiEngine.js';
 import { supabase } from './services/supabaseClient.js';
 
 const SIGN_IN_PAGE = 'Sign in';
@@ -242,6 +244,7 @@ function App() {
   const [ingestionJobs, setIngestionJobs] = useState(initialIngestionJobs);
   const [deadLetterJobs, setDeadLetterJobs] = useState(initialDeadLetterJobs);
   const [workspaceSettings, setWorkspaceSettings] = useState(null);
+  const [aiConfigState, setAiConfigState] = useState({ workspaceId: '', config: null });
   const [selectedQuery, setSelectedQuery] = useState(null);
   const [retryMessage, setRetryMessage] = useState('');
 
@@ -277,7 +280,14 @@ function App() {
   const currentUser = authSession?.user || null;
   const workspaces = Array.isArray(authSession?.workspaces) ? authSession.workspaces : [];
   const activeWorkspace = authSession?.workspace || workspaces[0] || null;
+  const activeWorkspaceId = authSession?.activeWorkspaceId || activeWorkspace?.id || '';
   const activeWorkspaceSlug = activeWorkspace?.name || 'prod-core';
+  const workspaceAiConfig =
+    aiConfigState.workspaceId === activeWorkspaceId ? aiConfigState.config : null;
+  const aiEngineSummary = useMemo(
+    () => getAiEngineSummary(workspaceAiConfig),
+    [workspaceAiConfig],
+  );
   const workspaceName =
     workspaceSettings?.workspaceName ||
     activeWorkspace?.display_name ||
@@ -439,6 +449,40 @@ function App() {
     navigateToPage(SIGN_IN_PAGE, { replace: true });
   };
 
+  const handleAiConfigChange = useCallback(
+    (nextConfig) => {
+      setAiConfigState({
+        workspaceId: activeWorkspaceId,
+        config: normalizeAiConfigResponse(nextConfig),
+      });
+    },
+    [activeWorkspaceId],
+  );
+
+  // Automatically fetch persisted BYOK AI configuration on login, reload, and workspace switch.
+  useEffect(() => {
+    if (!authSession || !activeWorkspaceId) return undefined;
+    const controller = new AbortController();
+    let cancelled = false;
+
+    getWorkspaceAiConfig({ signal: controller.signal })
+      .then((data) => {
+        if (cancelled) return;
+        setAiConfigState({
+          workspaceId: activeWorkspaceId,
+          config: normalizeAiConfigResponse(data),
+        });
+      })
+      .catch(() => {
+        // Non-blocking: fall back to Platform Default display until Settings loads.
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [authSession, activeWorkspaceId]);
+
   const handleSignOut = async () => {
     setShowProfileMenu(false);
     setShowNotifications(false);
@@ -455,6 +499,7 @@ function App() {
     setAuthSession(null);
     setIsPasswordRecovery(false);
     setWorkspaceSettings(null);
+    setAiConfigState({ workspaceId: '', config: null });
     navigateToPage(SIGN_IN_PAGE, { replace: true });
   };
 
@@ -631,6 +676,8 @@ function App() {
                 Icon={Icon}
                 authSession={authSession}
                 savedSettings={workspaceSettings}
+                initialAiConfig={workspaceAiConfig}
+                onAiConfigChange={handleAiConfigChange}
                 onSave={setWorkspaceSettings}
                 onThemeChange={(theme) => {
                   setActiveTheme(theme);
@@ -700,7 +747,12 @@ function App() {
             <div className="panel health-panel">
               <div className="panel-heading health-heading"><div><h2>System health</h2><p>Live service status</p></div><span className="health-pulse" /></div>
               <div className="health-summary"><div className="health-orbit"><span>⌁</span></div><div><strong>All systems operational</strong><small>Last checked just now</small></div></div>
-              <HealthService icon="spark" name="LLM provider" detail="Gemini 2.5 Flash" status="Operational" />
+              <HealthService
+                icon="spark"
+                name="LLM provider"
+                detail={aiEngineSummary.isCustomActive ? aiEngineSummary.activeLabel : 'Platform Default · Gemini 2.5 Flash'}
+                status="Operational"
+              />
               <HealthService icon="nodes" name="API" detail="v1 · 42ms latency" status="Operational" />
               <HealthService icon="chart" name="Workers" detail="3 active workers" status="Operational" />
               <HealthService icon="database" name="Database" detail="PostgreSQL · Connected" status="Operational" />

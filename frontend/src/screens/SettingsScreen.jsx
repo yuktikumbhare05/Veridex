@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   apiClient,
   getWorkspaceAiConfig,
@@ -6,6 +6,11 @@ import {
   testWorkspaceAiConfig,
   updateWorkspaceAiConfig,
 } from '../services/apiClient.js';
+import {
+  EMPTY_AI_CONFIG,
+  getAiEngineSummary,
+  normalizeAiConfigResponse,
+} from '../utils/aiEngine.js';
 
 const defaultSettings = {
   workspaceName: 'Platform team',
@@ -24,30 +29,15 @@ const defaultSettings = {
 
 const supportedTypes = ['PDF', 'DOC', 'DOCX', 'TXT', 'MD', 'MARKDOWN', 'JSON', 'CSV', 'HTML', 'HTM'];
 
-const services = [
+const staticServices = [
   { name: 'API', detail: 'v1 · 42ms latency', status: 'Operational', icon: 'chart', tone: 'blue' },
   { name: 'Database', detail: 'PostgreSQL · Connected', status: 'Operational', icon: 'database', tone: 'cyan' },
   { name: 'Workers', detail: '3 active · 2 queued', status: 'Operational', icon: 'nodes', tone: 'green' },
-  { name: 'LLM provider', detail: 'Gemini 2.5 Flash · Connected', status: 'Operational', icon: 'spark', tone: 'violet' },
 ];
 
 const GEMINI_MODEL_PRESETS = ['gemini-2.5-flash', 'gemini-2.5-pro'];
 const GROQ_MODEL_PRESETS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
 const EMBEDDING_MODEL_PRESETS = ['gemini-embedding-001', 'text-embedding-004'];
-
-const EMPTY_AI_CONFIG = {
-  mode: 'platform_default',
-  llm_provider: 'auto',
-  gemini_model: null,
-  groq_model: null,
-  embedding_model: null,
-  keys: {
-    gemini: { configured: false, hint: null },
-    groq: { configured: false, hint: null },
-    embedding: { configured: false, hint: null },
-  },
-  updated_at: null,
-};
 
 function EyeIcon({ open }) {
   return (
@@ -69,33 +59,16 @@ function EyeIcon({ open }) {
   );
 }
 
-function normalizeAiConfigResponse(data) {
-  if (!data || typeof data !== 'object') return EMPTY_AI_CONFIG;
-  return {
-    mode: data.mode === 'custom' ? 'custom' : 'platform_default',
-    llm_provider: ['auto', 'gemini', 'groq'].includes(data.llm_provider) ? data.llm_provider : 'auto',
-    gemini_model: data.gemini_model || null,
-    groq_model: data.groq_model || null,
-    embedding_model: data.embedding_model || null,
-    keys: {
-      gemini: {
-        configured: Boolean(data.keys?.gemini?.configured ?? data.gemini_key_configured),
-        hint: data.keys?.gemini?.hint ?? data.gemini_key_hint ?? null,
-      },
-      groq: {
-        configured: Boolean(data.keys?.groq?.configured ?? data.groq_key_configured),
-        hint: data.keys?.groq?.hint ?? data.groq_key_hint ?? null,
-      },
-      embedding: {
-        configured: Boolean(data.keys?.embedding?.configured ?? data.embedding_key_configured),
-        hint: data.keys?.embedding?.hint ?? data.embedding_key_hint ?? null,
-      },
-    },
-    updated_at: data.updated_at ?? null,
-  };
-}
-
-function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThemeChange }) {
+function SettingsScreen({
+  Icon,
+  authSession = null,
+  savedSettings,
+  initialAiConfig = null,
+  onAiConfigChange,
+  onSave,
+  onThemeChange,
+}) {
+  const [activeTab, setActiveTab] = useState('general');
   const [settings, setSettings] = useState(() => ({ ...defaultSettings, ...savedSettings }));
   const [saveMessage, setSaveMessage] = useState('');
   const [validationError, setValidationError] = useState('');
@@ -106,12 +79,25 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
   const [copiedKey, setCopiedKey] = useState(false);
 
   // Per-workspace BYOK AI configuration state (never persisted to localStorage/sessionStorage)
-  const [aiServerConfig, setAiServerConfig] = useState(EMPTY_AI_CONFIG);
-  const [aiMode, setAiMode] = useState('platform_default');
-  const [llmProvider, setLlmProvider] = useState('auto');
-  const [geminiModel, setGeminiModel] = useState('');
-  const [groqModel, setGroqModel] = useState('');
-  const [embeddingModel, setEmbeddingModel] = useState('');
+  const [aiServerConfig, setAiServerConfig] = useState(() =>
+    initialAiConfig ? normalizeAiConfigResponse(initialAiConfig) : EMPTY_AI_CONFIG,
+  );
+  const [aiMode, setAiMode] = useState(() =>
+    initialAiConfig ? normalizeAiConfigResponse(initialAiConfig).mode : 'platform_default',
+  );
+  const [explicitModeChoice, setExplicitModeChoice] = useState(null);
+  const [llmProvider, setLlmProvider] = useState(() =>
+    initialAiConfig ? normalizeAiConfigResponse(initialAiConfig).llm_provider : 'auto',
+  );
+  const [geminiModel, setGeminiModel] = useState(() =>
+    initialAiConfig ? normalizeAiConfigResponse(initialAiConfig).gemini_model || '' : '',
+  );
+  const [groqModel, setGroqModel] = useState(() =>
+    initialAiConfig ? normalizeAiConfigResponse(initialAiConfig).groq_model || '' : '',
+  );
+  const [embeddingModel, setEmbeddingModel] = useState(() =>
+    initialAiConfig ? normalizeAiConfigResponse(initialAiConfig).embedding_model || '' : '',
+  );
   const [geminiKeyInput, setGeminiKeyInput] = useState('');
   const [groqKeyInput, setGroqKeyInput] = useState('');
   const [embeddingKeyInput, setEmbeddingKeyInput] = useState('');
@@ -121,11 +107,15 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [showGroqKey, setShowGroqKey] = useState(false);
   const [showEmbeddingKey, setShowEmbeddingKey] = useState(false);
-  const [showEmbeddingAdvanced, setShowEmbeddingAdvanced] = useState(false);
-  const [aiLoadedKey, setAiLoadedKey] = useState('__init__');
+  const [showEmbeddingAdvanced, setShowEmbeddingAdvanced] = useState(() => {
+    const norm = initialAiConfig ? normalizeAiConfigResponse(initialAiConfig) : EMPTY_AI_CONFIG;
+    return Boolean(norm.keys.embedding.configured || norm.embedding_model);
+  });
+  const [aiLoadedKey, setAiLoadedKey] = useState(initialAiConfig ? '__prefetched__' : '__init__');
   const [aiWaking, setAiWaking] = useState(false);
   const [aiLoadError, setAiLoadError] = useState('');
   const [aiSaving, setAiSaving] = useState(false);
+  const [aiSwitchingMode, setAiSwitchingMode] = useState(false);
   const [aiResetting, setAiResetting] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [aiFeedback, setAiFeedback] = useState(null);
@@ -136,31 +126,43 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
   const isDemoWorkspace = authSession?.mode === 'demo';
   const activeWorkspaceId = authSession?.activeWorkspaceId || authSession?.workspace?.id || '';
   const workspaceRequestKey = activeWorkspaceId || '__default__';
-  const aiLoading = aiLoadedKey !== workspaceRequestKey;
+  const aiLoading = !initialAiConfig && aiLoadedKey !== workspaceRequestKey;
 
-  const applyServerConfig = useCallback((raw) => {
-    const normalized = normalizeAiConfigResponse(raw);
-    setAiServerConfig(normalized);
-    setAiMode(normalized.mode);
-    setLlmProvider(normalized.llm_provider);
-    setGeminiModel(normalized.gemini_model || '');
-    setGroqModel(normalized.groq_model || '');
-    setEmbeddingModel(normalized.embedding_model || '');
-    setGeminiKeyInput('');
-    setGroqKeyInput('');
-    setEmbeddingKeyInput('');
-    setClearGeminiKey(false);
-    setClearGroqKey(false);
-    setClearEmbeddingKey(false);
-    setShowGeminiKey(false);
-    setShowGroqKey(false);
-    setShowEmbeddingKey(false);
-    setConfirmReset(false);
-    if (normalized.keys.embedding.configured || normalized.embedding_model) {
-      setShowEmbeddingAdvanced(true);
-    }
-  }, []);
+  const engineSummary = useMemo(
+    () => getAiEngineSummary(aiServerConfig),
+    [aiServerConfig],
+  );
 
+  const applyServerConfig = useCallback(
+    (raw) => {
+      const normalized = normalizeAiConfigResponse(raw);
+      setAiServerConfig(normalized);
+      setAiMode(normalized.mode);
+      setExplicitModeChoice(null);
+      setLlmProvider(normalized.llm_provider);
+      setGeminiModel(normalized.gemini_model || '');
+      setGroqModel(normalized.groq_model || '');
+      setEmbeddingModel(normalized.embedding_model || '');
+      setGeminiKeyInput('');
+      setGroqKeyInput('');
+      setEmbeddingKeyInput('');
+      setClearGeminiKey(false);
+      setClearGroqKey(false);
+      setClearEmbeddingKey(false);
+      setShowGeminiKey(false);
+      setShowGroqKey(false);
+      setShowEmbeddingKey(false);
+      setConfirmReset(false);
+      if (normalized.keys.embedding.configured || normalized.embedding_model) {
+        setShowEmbeddingAdvanced(true);
+      }
+      onAiConfigChange?.(normalized);
+      return normalized;
+    },
+    [onAiConfigChange],
+  );
+
+  // Always refresh persisted AI config when opening Settings or switching workspaces.
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
@@ -195,15 +197,62 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
     };
   }, [workspaceRequestKey, applyServerConfig]);
 
+  // Quick non-destructive toggle: updates ONLY mode, preserving all saved encrypted keys.
+  const handleQuickModeSwitch = async (nextMode) => {
+    if (isDemoWorkspace || aiSwitchingMode || aiSaving || aiResetting) return;
+
+    if (nextMode === 'custom' && !engineSummary.hasAnySavedKey) {
+      setAiMode('custom');
+      setExplicitModeChoice('custom');
+      setActiveTab('ai-providers');
+      setAiFeedback({
+        tone: 'info',
+        message: 'Add at least one API key below and click Save AI Settings to activate your custom key.',
+      });
+      return;
+    }
+
+    if (nextMode === aiServerConfig.mode) {
+      setAiMode(nextMode);
+      return;
+    }
+
+    setAiSwitchingMode(true);
+    setAiFeedback(null);
+    try {
+      const updated = await updateWorkspaceAiConfig({ mode: nextMode });
+      const normalized = applyServerConfig(updated);
+      const nextSummary = getAiEngineSummary(normalized);
+      setAiFeedback({
+        tone: 'success',
+        message:
+          nextMode === 'platform_default'
+            ? 'Switched to Platform Default. Your saved API keys remain encrypted and preserved.'
+            : `${nextSummary.activeBadge} is now active.`,
+      });
+    } catch (err) {
+      setAiFeedback({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Failed to switch AI engine mode.',
+      });
+    } finally {
+      setAiSwitchingMode(false);
+    }
+  };
+
   const handleSaveAiConfig = async () => {
     if (isDemoWorkspace || aiSaving || aiLoading) return;
     setAiSaving(true);
     setAiFeedback(null);
     setConfirmReset(false);
 
+    const hasNewKey =
+      Boolean(geminiKeyInput.trim()) ||
+      Boolean(groqKeyInput.trim()) ||
+      Boolean(embeddingKeyInput.trim());
+
     try {
       const payload = {
-        mode: aiMode,
         llm_provider: llmProvider,
         gemini_model: geminiModel.trim(),
         groq_model: groqModel.trim(),
@@ -216,13 +265,24 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
       if (groqKeyInput.trim()) payload.groq_api_key = groqKeyInput.trim();
       if (embeddingKeyInput.trim()) payload.embedding_api_key = embeddingKeyInput.trim();
 
+      // When a new key is supplied without explicitly selecting Platform Default,
+      // omit mode so the Gateway auto-activates mode = 'custom'.
+      if (explicitModeChoice !== null) {
+        payload.mode = explicitModeChoice;
+      } else if (!hasNewKey) {
+        payload.mode = aiMode;
+      }
+
       const updated = await updateWorkspaceAiConfig(payload);
-      applyServerConfig(updated);
+      const normalized = applyServerConfig(updated);
+      const nextSummary = getAiEngineSummary(normalized);
+
       setAiFeedback({
         tone: 'success',
-        message:
-          updated?.mode === 'custom'
-            ? 'Custom BYOK AI settings saved and encrypted.'
+        message: nextSummary.isCustomActive
+          ? `Saved & activated — ${nextSummary.activeBadge}.`
+          : normalized.mode === 'platform_default' && nextSummary.hasAnySavedKey
+            ? 'Settings saved. Your keys stay encrypted; switch to My Custom Key anytime to activate.'
             : 'Workspace switched to Platform Default settings.',
       });
     } catch (err) {
@@ -355,11 +415,22 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
     setValidationError('');
   };
 
-  const controlsDisabled = isDemoWorkspace || aiLoading || aiSaving || aiResetting;
+  const controlsDisabled = isDemoWorkspace || aiLoading || aiSaving || aiResetting || aiSwitchingMode;
   const geminiStatus = aiServerConfig.keys.gemini;
   const groqStatus = aiServerConfig.keys.groq;
   const embeddingStatus = aiServerConfig.keys.embedding;
-  const isCustomMode = aiMode === 'custom';
+  const services = [
+    ...staticServices,
+    {
+      name: 'LLM provider',
+      detail: engineSummary.isCustomActive
+        ? engineSummary.activeBadge
+        : 'Platform Default · Gemini 2.5 Flash',
+      status: 'Operational',
+      icon: 'spark',
+      tone: 'violet',
+    },
+  ];
 
   return (
     <form onSubmit={saveSettings}>
@@ -369,36 +440,317 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
           <h1>Settings</h1>
           <p>Manage workspace defaults, retrieval behavior, and knowledge indexing.</p>
         </div>
-        <button className="quick-action primary-action settings-save-button" type="submit"><Icon name="settings" size={14} /> Save changes</button>
+        {activeTab === 'general' && (
+          <button className="quick-action primary-action settings-save-button" type="submit">
+            <Icon name="settings" size={14} /> Save changes
+          </button>
+        )}
       </section>
 
-      {(saveMessage || validationError) && (
+      <nav className="settings-tabs" role="tablist" aria-label="Settings sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'general'}
+          className={`settings-tab${activeTab === 'general' ? ' is-active' : ''}`}
+          onClick={() => setActiveTab('general')}
+        >
+          Workspace
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'ai-providers'}
+          className={`settings-tab${activeTab === 'ai-providers' ? ' is-active' : ''}`}
+          onClick={() => setActiveTab('ai-providers')}
+        >
+          AI Providers
+          {engineSummary.isCustomActive && (
+            <span className="settings-tab-dot" aria-label="Custom key active" />
+          )}
+        </button>
+      </nav>
+
+      {(saveMessage || validationError) && activeTab === 'general' && (
         <div className={`settings-feedback${validationError ? ' error' : ''}`} role={validationError ? 'alert' : 'status'}>
           <span>{validationError || saveMessage}</span>
           <button type="button" onClick={() => { setSaveMessage(''); setValidationError(''); }} aria-label="Dismiss settings message">×</button>
         </div>
       )}
 
-      <div className="settings-grid">
+      {activeTab === 'general' ? (
+        <div className="settings-grid">
+          {/* Compact AI Engine summary card — keeps API key inputs tucked away */}
+          <section className="panel settings-section settings-ai-engine-card" aria-labelledby="ai-engine-heading">
+            <div className="ai-engine-row">
+              <div className="ai-engine-identity">
+                <span className="settings-section-icon violet"><Icon name="spark" size={16} /></span>
+                <div className="ai-engine-copy">
+                  <div className="ai-engine-title-row">
+                    <h2 id="ai-engine-heading">AI Engine</h2>
+                    <span className={`byok-pill ${engineSummary.isCustomActive ? 'emerald' : 'neutral'}`}>
+                      <i className={`status-dot ${engineSummary.isCustomActive ? 'green' : ''}`} />
+                      {engineSummary.activeBadge}
+                    </span>
+                    {isDemoWorkspace && (
+                      <span className="byok-pill amber">Read-only Demo</span>
+                    )}
+                  </div>
+                  <p>{engineSummary.compactDetail}</p>
+                </div>
+              </div>
+
+              <div className="ai-engine-controls">
+                <div className="byok-segmented ai-engine-switch" role="group" aria-label="Active AI engine">
+                  <button
+                    type="button"
+                    disabled={controlsDisabled}
+                    className={!engineSummary.isCustomActive ? 'is-selected' : ''}
+                    aria-pressed={!engineSummary.isCustomActive}
+                    onClick={() => handleQuickModeSwitch('platform_default')}
+                  >
+                    Platform Default
+                  </button>
+                  <button
+                    type="button"
+                    disabled={controlsDisabled}
+                    className={engineSummary.isCustomActive ? 'is-selected' : ''}
+                    aria-pressed={engineSummary.isCustomActive}
+                    onClick={() => handleQuickModeSwitch('custom')}
+                  >
+                    My Custom Key
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="byok-secondary-btn ai-engine-configure-btn"
+                  onClick={() => setActiveTab('ai-providers')}
+                >
+                  Configure AI Keys
+                </button>
+              </div>
+            </div>
+
+            {aiWaking && (
+              <div className="byok-banner info ai-engine-inline-banner" role="status">
+                Gateway is waking from cold start — syncing your AI engine preferences…
+              </div>
+            )}
+            {aiFeedback && (
+              <div className={`byok-banner ai-engine-inline-banner ${aiFeedback.tone === 'error' ? 'error' : aiFeedback.tone === 'info' ? 'info' : 'success'}`} role={aiFeedback.tone === 'error' ? 'alert' : 'status'}>
+                <span>{aiFeedback.message}</span>
+                <button type="button" className="byok-banner-dismiss" onClick={() => setAiFeedback(null)} aria-label="Dismiss AI engine message">×</button>
+              </div>
+            )}
+          </section>
+
+          <section className="panel settings-section">
+            <SettingsSectionHeading Icon={Icon} icon="settings" title="General" description="Workspace identity, appearance, and regional defaults." tone="violet" />
+            <div className="settings-fields">
+              <label className="settings-field" htmlFor="workspace-name">
+                <span>Workspace name</span>
+                <input id="workspace-name" value={settings.workspaceName} maxLength={64} onChange={(event) => updateSetting('workspaceName', event.target.value)} />
+                <small>Shown to members across the workspace.</small>
+              </label>
+
+              <fieldset className="settings-field settings-theme-field">
+                <legend>Theme</legend>
+                <div className="settings-theme-options">
+                  {['Dark', 'Light'].map((theme) => (
+                    <button className={settings.theme === theme ? 'selected' : ''} type="button" key={theme} aria-pressed={settings.theme === theme} onClick={() => updateSetting('theme', theme)}>
+                      <span className={`theme-swatch ${theme.toLowerCase()}`} />
+                      <span>{theme}</span>
+                      {settings.theme === theme && <span className="theme-check">✓</span>}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+
+              <label className="settings-field" htmlFor="workspace-timezone">
+                <span>Timezone</span>
+                <select id="workspace-timezone" value={settings.timezone} onChange={(event) => updateSetting('timezone', event.target.value)}>
+                  <option value="UTC">UTC</option>
+                  <option value="America/Los_Angeles">Pacific Time · Los Angeles</option>
+                  <option value="America/Chicago">Central Time · Chicago</option>
+                  <option value="America/New_York">Eastern Time · New York</option>
+                  <option value="Europe/London">United Kingdom · London</option>
+                  <option value="Europe/Berlin">Central European Time · Berlin</option>
+                  <option value="Asia/Kolkata">India Standard Time · Kolkata</option>
+                  <option value="Asia/Tokyo">Japan Standard Time · Tokyo</option>
+                </select>
+                <small>Used for activity timestamps and scheduled evaluations.</small>
+              </label>
+            </div>
+          </section>
+
+          <section className="panel settings-section">
+            <SettingsSectionHeading Icon={Icon} icon="spark" title="AI & Retrieval" description="Default model and evidence-retrieval parameters." tone="blue" />
+            <div className="settings-fields settings-fields-two">
+              <label className="settings-field" htmlFor="settings-model">
+                <span>LLM model</span>
+                <select id="settings-model" value={settings.model} onChange={(event) => updateSetting('model', event.target.value)}>
+                  <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
+                  <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
+                  <option value="gpt-4.1">GPT-4.1</option>
+                  <option value="claude-3.7-sonnet">Claude 3.7 Sonnet</option>
+                </select>
+                <small>Used for new query responses.</small>
+              </label>
+
+              <label className="settings-field" htmlFor="settings-retrieval">
+                <span>Retrieval tier</span>
+                <select id="settings-retrieval" value={settings.retrievalTier} onChange={(event) => updateSetting('retrievalTier', event.target.value)}>
+                  <option value="exact">Tier 0 · Exact match</option>
+                  <option value="semantic">Tier 1 · Semantic</option>
+                  <option value="hybrid">Tier 2 · Hybrid</option>
+                  <option value="graph">Tier 3 · Graph-enhanced</option>
+                </select>
+                <small>Balances relevance, recall, and graph context.</small>
+              </label>
+
+              <label className="settings-field settings-range-field" htmlFor="settings-top-k">
+                <span>Top-K results <strong>{settings.topK}</strong></span>
+                <input id="settings-top-k" type="range" min="1" max="20" step="1" value={settings.topK} onChange={(event) => updateSetting('topK', Number(event.target.value))} />
+                <small>Maximum evidence chunks included in a response.</small>
+              </label>
+
+              <label className="settings-field settings-range-field" htmlFor="settings-similarity">
+                <span>Similarity threshold <strong>{Number(settings.similarityThreshold).toFixed(2)}</strong></span>
+                <input id="settings-similarity" type="range" min="0.5" max="0.99" step="0.01" value={settings.similarityThreshold} onChange={(event) => updateSetting('similarityThreshold', Number(event.target.value))} />
+                <small>Minimum relevance score for retrieved evidence.</small>
+              </label>
+            </div>
+          </section>
+
+          <section className="panel settings-section settings-knowledge-section">
+            <SettingsSectionHeading Icon={Icon} icon="database" title="Knowledge Base" description="Control accepted uploads and how content is prepared for search." tone="cyan" />
+            <div className="settings-knowledge-grid">
+              <div className="settings-field supported-types-field">
+                <span>Supported file types</span>
+                <div className="settings-file-types">{supportedTypes.map((type) => <span key={type}>{type}</span>)}</div>
+                <small>Text extraction runs automatically after upload.</small>
+              </div>
+
+              <label className="settings-field upload-limit-field" htmlFor="settings-upload-limit">
+                <span>Maximum upload size</span>
+                <div className="settings-number-input"><input id="settings-upload-limit" type="number" min="1" max="500" value={settings.maxUploadMb} onChange={(event) => updateSetting('maxUploadMb', event.target.value)} /><span>MB per file</span></div>
+                <small>Allowed range: 1–500 MB.</small>
+              </label>
+
+              <label className="settings-field" htmlFor="settings-chunk-size">
+                <span>Chunk size</span>
+                <div className="settings-number-input"><input id="settings-chunk-size" type="number" min="100" max="4000" step="50" value={settings.chunkSize} onChange={(event) => updateSetting('chunkSize', event.target.value)} /><span>tokens</span></div>
+                <small>Target size for each indexed segment.</small>
+              </label>
+
+              <label className="settings-field" htmlFor="settings-chunk-overlap">
+                <span>Chunk overlap</span>
+                <div className="settings-number-input"><input id="settings-chunk-overlap" type="number" min="0" max="1000" step="10" value={settings.chunkOverlap} onChange={(event) => updateSetting('chunkOverlap', event.target.value)} /><span>tokens</span></div>
+                <small>Context retained between neighboring chunks.</small>
+              </label>
+
+              <label className="settings-field" htmlFor="settings-indexing">
+                <span>Indexing strategy</span>
+                <select id="settings-indexing" value={settings.indexingStrategy} onChange={(event) => updateSetting('indexingStrategy', event.target.value)}>
+                  <option value="hybrid">Hybrid · vector + full-text</option>
+                  <option value="vector">Vector search</option>
+                  <option value="full-text">Full-text search</option>
+                </select>
+                <small>How indexed content is matched during retrieval.</small>
+              </label>
+
+              <label className="settings-checkbox-field">
+                <input type="checkbox" checked={settings.preserveStructure} onChange={(event) => updateSetting('preserveStructure', event.target.checked)} />
+                <span><strong>Preserve document structure</strong><small>Keep headings, code blocks, and table boundaries when chunking.</small></span>
+              </label>
+            </div>
+          </section>
+
+          <section className="panel settings-section settings-status-section">
+            <div className="settings-status-heading">
+              <SettingsSectionHeading Icon={Icon} icon="nodes" title="System Status" description="Connection health for the services powering this workspace." tone="green" />
+              <span className="settings-all-healthy"><i className="status-dot green" /> All systems operational</span>
+            </div>
+            <div className="settings-service-grid">
+              {services.map((service) => (
+                <article className="settings-service-card" key={service.name}>
+                  <span className={`settings-service-icon ${service.tone}`}><Icon name={service.icon} size={15} /></span>
+                  <span className="settings-service-copy"><strong>{service.name}</strong><small>{service.detail}</small></span>
+                  <span className="settings-service-status"><i className="status-dot green" />{service.status}</span>
+                </article>
+              ))}
+            </div>
+            <p className="settings-status-note">Status snapshot · checked just now</p>
+          </section>
+
+          {canMintApiKey && (
+            <section className="panel settings-section settings-status-section">
+              <SettingsSectionHeading
+                Icon={Icon}
+                icon="settings"
+                title="Personal API Keys"
+                description="Generate a scoped X-API-Key for CLI scripts, CI jobs, or webhooks targeting this workspace."
+                tone="violet"
+              />
+              <div className="settings-fields settings-fields-two">
+                <label className="settings-field" htmlFor="new-api-key-label">
+                  <span>Key label</span>
+                  <input
+                    id="new-api-key-label"
+                    value={apiKeyLabel}
+                    maxLength={80}
+                    onChange={(event) => setApiKeyLabel(event.target.value)}
+                    placeholder="e.g. local-cli or github-webhook"
+                  />
+                  <small>Stored as a SHA-256 hash; raw value is displayed once.</small>
+                </label>
+                <div className="settings-field" style={{ justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    disabled={apiKeyBusy}
+                    onClick={handleGenerateApiKey}
+                    className="quick-action primary-action"
+                  >
+                    {apiKeyBusy ? 'Generating…' : 'Generate API key'}
+                  </button>
+                </div>
+              </div>
+              {apiKeyError && (
+                <div className="settings-feedback error" role="alert" style={{ marginTop: 12 }}>
+                  <span>{apiKeyError}</span>
+                </div>
+              )}
+              {createdApiKey?.raw_key && (
+                <div className="settings-feedback" role="status" style={{ marginTop: 12, flexWrap: 'wrap', gap: 8 }}>
+                  <span>
+                    Copy now (shown once): <code className="font-mono">{createdApiKey.raw_key}</code>
+                  </span>
+                  <button type="button" onClick={handleCopyApiKey}>
+                    {copiedKey ? 'Copied!' : 'Copy'}
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      ) : (
         <section className="panel settings-section settings-byok-section" aria-labelledby="byok-heading">
           <div className="byok-header">
             <div className="settings-section-heading byok-heading-copy">
               <span className="settings-section-icon violet"><Icon name="spark" size={16} /></span>
               <div>
                 <h2 id="byok-heading">AI Providers &amp; API Keys (BYOK)</h2>
-                <p>Use your own Gemini or Groq API keys and model overrides per workspace. Keys are encrypted at rest with AES-256-GCM and never stored in browser storage.</p>
+                <p>Saving a key automatically activates custom mode for this workspace and persists across logins. Keys are encrypted at rest with AES-256-GCM and never stored in browser storage.</p>
               </div>
             </div>
             <div className="byok-header-badges">
               {isDemoWorkspace && (
                 <span className="byok-pill amber">Read-only · Demo Workspace</span>
               )}
-              {!aiLoading && (
-                <span className={`byok-pill ${aiServerConfig.mode === 'custom' ? 'emerald' : 'neutral'}`}>
-                  <i className={`status-dot ${aiServerConfig.mode === 'custom' ? 'green' : ''}`} />
-                  {aiServerConfig.mode === 'custom' ? 'Custom BYOK Active' : 'Platform Default'}
-                </span>
-              )}
+              <span className={`byok-pill ${engineSummary.isCustomActive ? 'emerald' : 'neutral'}`}>
+                <i className={`status-dot ${engineSummary.isCustomActive ? 'green' : ''}`} />
+                {engineSummary.activeBadge}
+              </span>
             </div>
           </div>
 
@@ -421,7 +773,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
           )}
 
           {aiFeedback && (
-            <div className={`byok-banner ${aiFeedback.tone === 'error' ? 'error' : 'success'}`} role={aiFeedback.tone === 'error' ? 'alert' : 'status'}>
+            <div className={`byok-banner ${aiFeedback.tone === 'error' ? 'error' : aiFeedback.tone === 'info' ? 'info' : 'success'}`} role={aiFeedback.tone === 'error' ? 'alert' : 'status'}>
               <span>{aiFeedback.message}</span>
               <button type="button" className="byok-banner-dismiss" onClick={() => setAiFeedback(null)} aria-label="Dismiss AI settings message">×</button>
             </div>
@@ -429,14 +781,14 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
 
           <div className="byok-top-controls">
             <div className="byok-control-block">
-              <span className="byok-label">Configuration source</span>
+              <span className="byok-label">Active engine mode</span>
               <div className="byok-segmented" role="group" aria-label="AI configuration source">
                 <button
                   type="button"
                   disabled={controlsDisabled}
                   className={aiMode === 'platform_default' ? 'is-selected' : ''}
                   aria-pressed={aiMode === 'platform_default'}
-                  onClick={() => { setAiMode('platform_default'); setAiFeedback(null); }}
+                  onClick={() => { setAiMode('platform_default'); setExplicitModeChoice('platform_default'); setAiFeedback(null); }}
                 >
                   Platform Default
                 </button>
@@ -445,18 +797,21 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
                   disabled={controlsDisabled}
                   className={aiMode === 'custom' ? 'is-selected' : ''}
                   aria-pressed={aiMode === 'custom'}
-                  onClick={() => { setAiMode('custom'); setAiFeedback(null); }}
+                  onClick={() => { setAiMode('custom'); setExplicitModeChoice('custom'); setAiFeedback(null); }}
                 >
-                  Use Custom Keys (BYOK)
+                  My Custom Key
                 </button>
               </div>
+              <small className="byok-help-text">
+                Switching to Platform Default preserves your encrypted keys for one-click reactivation.
+              </small>
             </div>
 
             <label className="settings-field byok-provider-select" htmlFor="byok-primary-provider">
               <span>Primary LLM Provider</span>
               <select
                 id="byok-primary-provider"
-                disabled={controlsDisabled || !isCustomMode}
+                disabled={controlsDisabled}
                 value={llmProvider}
                 onChange={(event) => { setLlmProvider(event.target.value); setTestResult(null); }}
               >
@@ -464,15 +819,11 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
                 <option value="gemini">Google Gemini</option>
                 <option value="groq">Groq</option>
               </select>
-              <small>
-                {isCustomMode
-                  ? 'Leave any field blank to fall back to the server environment default.'
-                  : 'Switch to Use Custom Keys (BYOK) to activate workspace overrides.'}
-              </small>
+              <small>Leave any field blank to fall back to the server environment default.</small>
             </label>
           </div>
 
-          <div className={`byok-provider-grid${isCustomMode ? '' : ' is-muted'}`}>
+          <div className="byok-provider-grid">
             {/* Google Gemini Provider Card */}
             <article className="byok-provider-card">
               <div className="byok-card-head">
@@ -505,7 +856,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
                     type={showGeminiKey ? 'text' : 'password'}
                     autoComplete="new-password"
                     spellCheck={false}
-                    disabled={controlsDisabled || !isCustomMode}
+                    disabled={controlsDisabled}
                     value={geminiKeyInput}
                     onChange={(event) => {
                       setGeminiKeyInput(event.target.value);
@@ -516,7 +867,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
                   <button
                     type="button"
                     className="byok-eye-btn"
-                    disabled={controlsDisabled || !isCustomMode}
+                    disabled={controlsDisabled}
                     onClick={() => setShowGeminiKey((v) => !v)}
                     aria-label={showGeminiKey ? 'Hide Gemini API key' : 'Show Gemini API key'}
                   >
@@ -532,7 +883,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
                   type="text"
                   autoComplete="off"
                   spellCheck={false}
-                  disabled={controlsDisabled || !isCustomMode}
+                  disabled={controlsDisabled}
                   value={geminiModel}
                   onChange={(event) => setGeminiModel(event.target.value)}
                   placeholder="Default: gemini-2.5-flash"
@@ -542,7 +893,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
                     <button
                       type="button"
                       key={preset}
-                      disabled={controlsDisabled || !isCustomMode}
+                      disabled={controlsDisabled}
                       className={`byok-chip${geminiModel === preset ? ' is-selected' : ''}`}
                       onClick={() => setGeminiModel(preset)}
                     >
@@ -596,7 +947,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
                     type={showGroqKey ? 'text' : 'password'}
                     autoComplete="new-password"
                     spellCheck={false}
-                    disabled={controlsDisabled || !isCustomMode}
+                    disabled={controlsDisabled}
                     value={groqKeyInput}
                     onChange={(event) => {
                       setGroqKeyInput(event.target.value);
@@ -607,7 +958,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
                   <button
                     type="button"
                     className="byok-eye-btn"
-                    disabled={controlsDisabled || !isCustomMode}
+                    disabled={controlsDisabled}
                     onClick={() => setShowGroqKey((v) => !v)}
                     aria-label={showGroqKey ? 'Hide Groq API key' : 'Show Groq API key'}
                   >
@@ -623,7 +974,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
                   type="text"
                   autoComplete="off"
                   spellCheck={false}
-                  disabled={controlsDisabled || !isCustomMode}
+                  disabled={controlsDisabled}
                   value={groqModel}
                   onChange={(event) => setGroqModel(event.target.value)}
                   placeholder="Default: llama-3.3-70b-versatile"
@@ -633,7 +984,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
                     <button
                       type="button"
                       key={preset}
-                      disabled={controlsDisabled || !isCustomMode}
+                      disabled={controlsDisabled}
                       className={`byok-chip${groqModel === preset ? ' is-selected' : ''}`}
                       onClick={() => setGroqModel(preset)}
                     >
@@ -657,7 +1008,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
           </div>
 
           {/* Collapsible Advanced / Separate Embedding Config */}
-          <div className={`byok-advanced${isCustomMode ? '' : ' is-muted'}`}>
+          <div className="byok-advanced">
             <button
               type="button"
               className="byok-advanced-toggle"
@@ -699,7 +1050,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
                         type={showEmbeddingKey ? 'text' : 'password'}
                         autoComplete="new-password"
                         spellCheck={false}
-                        disabled={controlsDisabled || !isCustomMode}
+                        disabled={controlsDisabled}
                         value={embeddingKeyInput}
                         onChange={(event) => {
                           setEmbeddingKeyInput(event.target.value);
@@ -710,7 +1061,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
                       <button
                         type="button"
                         className="byok-eye-btn"
-                        disabled={controlsDisabled || !isCustomMode}
+                        disabled={controlsDisabled}
                         onClick={() => setShowEmbeddingKey((v) => !v)}
                         aria-label={showEmbeddingKey ? 'Hide embedding API key' : 'Show embedding API key'}
                       >
@@ -726,7 +1077,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
                       type="text"
                       autoComplete="off"
                       spellCheck={false}
-                      disabled={controlsDisabled || !isCustomMode}
+                      disabled={controlsDisabled}
                       value={embeddingModel}
                       onChange={(event) => setEmbeddingModel(event.target.value)}
                       placeholder="Default: gemini-embedding-001"
@@ -736,7 +1087,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
                         <button
                           type="button"
                           key={preset}
-                          disabled={controlsDisabled || !isCustomMode}
+                          disabled={controlsDisabled}
                           className={`byok-chip${embeddingModel === preset ? ' is-selected' : ''}`}
                           onClick={() => setEmbeddingModel(preset)}
                         >
@@ -826,196 +1177,7 @@ function SettingsScreen({ Icon, authSession = null, savedSettings, onSave, onThe
             </button>
           </div>
         </section>
-
-        <section className="panel settings-section">
-          <SettingsSectionHeading Icon={Icon} icon="settings" title="General" description="Workspace identity, appearance, and regional defaults." tone="violet" />
-          <div className="settings-fields">
-            <label className="settings-field" htmlFor="workspace-name">
-              <span>Workspace name</span>
-              <input id="workspace-name" value={settings.workspaceName} maxLength={64} onChange={(event) => updateSetting('workspaceName', event.target.value)} />
-              <small>Shown to members across the workspace.</small>
-            </label>
-
-            <fieldset className="settings-field settings-theme-field">
-              <legend>Theme</legend>
-              <div className="settings-theme-options">
-                {['Dark', 'Light'].map((theme) => (
-                  <button className={settings.theme === theme ? 'selected' : ''} type="button" key={theme} aria-pressed={settings.theme === theme} onClick={() => updateSetting('theme', theme)}>
-                    <span className={`theme-swatch ${theme.toLowerCase()}`} />
-                    <span>{theme}</span>
-                    {settings.theme === theme && <span className="theme-check">✓</span>}
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-
-            <label className="settings-field" htmlFor="workspace-timezone">
-              <span>Timezone</span>
-              <select id="workspace-timezone" value={settings.timezone} onChange={(event) => updateSetting('timezone', event.target.value)}>
-                <option value="UTC">UTC</option>
-                <option value="America/Los_Angeles">Pacific Time · Los Angeles</option>
-                <option value="America/Chicago">Central Time · Chicago</option>
-                <option value="America/New_York">Eastern Time · New York</option>
-                <option value="Europe/London">United Kingdom · London</option>
-                <option value="Europe/Berlin">Central European Time · Berlin</option>
-                <option value="Asia/Kolkata">India Standard Time · Kolkata</option>
-                <option value="Asia/Tokyo">Japan Standard Time · Tokyo</option>
-              </select>
-              <small>Used for activity timestamps and scheduled evaluations.</small>
-            </label>
-          </div>
-        </section>
-
-        <section className="panel settings-section">
-          <SettingsSectionHeading Icon={Icon} icon="spark" title="AI & Retrieval" description="Default model and evidence-retrieval parameters." tone="blue" />
-          <div className="settings-fields settings-fields-two">
-            <label className="settings-field" htmlFor="settings-model">
-              <span>LLM model</span>
-              <select id="settings-model" value={settings.model} onChange={(event) => updateSetting('model', event.target.value)}>
-                <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
-                <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
-                <option value="gpt-4.1">GPT-4.1</option>
-                <option value="claude-3.7-sonnet">Claude 3.7 Sonnet</option>
-              </select>
-              <small>Used for new query responses.</small>
-            </label>
-
-            <label className="settings-field" htmlFor="settings-retrieval">
-              <span>Retrieval tier</span>
-              <select id="settings-retrieval" value={settings.retrievalTier} onChange={(event) => updateSetting('retrievalTier', event.target.value)}>
-                <option value="exact">Tier 0 · Exact match</option>
-                <option value="semantic">Tier 1 · Semantic</option>
-                <option value="hybrid">Tier 2 · Hybrid</option>
-                <option value="graph">Tier 3 · Graph-enhanced</option>
-              </select>
-              <small>Balances relevance, recall, and graph context.</small>
-            </label>
-
-            <label className="settings-field settings-range-field" htmlFor="settings-top-k">
-              <span>Top-K results <strong>{settings.topK}</strong></span>
-              <input id="settings-top-k" type="range" min="1" max="20" step="1" value={settings.topK} onChange={(event) => updateSetting('topK', Number(event.target.value))} />
-              <small>Maximum evidence chunks included in a response.</small>
-            </label>
-
-            <label className="settings-field settings-range-field" htmlFor="settings-similarity">
-              <span>Similarity threshold <strong>{Number(settings.similarityThreshold).toFixed(2)}</strong></span>
-              <input id="settings-similarity" type="range" min="0.5" max="0.99" step="0.01" value={settings.similarityThreshold} onChange={(event) => updateSetting('similarityThreshold', Number(event.target.value))} />
-              <small>Minimum relevance score for retrieved evidence.</small>
-            </label>
-          </div>
-        </section>
-
-        <section className="panel settings-section settings-knowledge-section">
-          <SettingsSectionHeading Icon={Icon} icon="database" title="Knowledge Base" description="Control accepted uploads and how content is prepared for search." tone="cyan" />
-          <div className="settings-knowledge-grid">
-            <div className="settings-field supported-types-field">
-              <span>Supported file types</span>
-              <div className="settings-file-types">{supportedTypes.map((type) => <span key={type}>{type}</span>)}</div>
-              <small>Text extraction runs automatically after upload.</small>
-            </div>
-
-            <label className="settings-field upload-limit-field" htmlFor="settings-upload-limit">
-              <span>Maximum upload size</span>
-              <div className="settings-number-input"><input id="settings-upload-limit" type="number" min="1" max="500" value={settings.maxUploadMb} onChange={(event) => updateSetting('maxUploadMb', event.target.value)} /><span>MB per file</span></div>
-              <small>Allowed range: 1–500 MB.</small>
-            </label>
-
-            <label className="settings-field" htmlFor="settings-chunk-size">
-              <span>Chunk size</span>
-              <div className="settings-number-input"><input id="settings-chunk-size" type="number" min="100" max="4000" step="50" value={settings.chunkSize} onChange={(event) => updateSetting('chunkSize', event.target.value)} /><span>tokens</span></div>
-              <small>Target size for each indexed segment.</small>
-            </label>
-
-            <label className="settings-field" htmlFor="settings-chunk-overlap">
-              <span>Chunk overlap</span>
-              <div className="settings-number-input"><input id="settings-chunk-overlap" type="number" min="0" max="1000" step="10" value={settings.chunkOverlap} onChange={(event) => updateSetting('chunkOverlap', event.target.value)} /><span>tokens</span></div>
-              <small>Context retained between neighboring chunks.</small>
-            </label>
-
-            <label className="settings-field" htmlFor="settings-indexing">
-              <span>Indexing strategy</span>
-              <select id="settings-indexing" value={settings.indexingStrategy} onChange={(event) => updateSetting('indexingStrategy', event.target.value)}>
-                <option value="hybrid">Hybrid · vector + full-text</option>
-                <option value="vector">Vector search</option>
-                <option value="full-text">Full-text search</option>
-              </select>
-              <small>How indexed content is matched during retrieval.</small>
-            </label>
-
-            <label className="settings-checkbox-field">
-              <input type="checkbox" checked={settings.preserveStructure} onChange={(event) => updateSetting('preserveStructure', event.target.checked)} />
-              <span><strong>Preserve document structure</strong><small>Keep headings, code blocks, and table boundaries when chunking.</small></span>
-            </label>
-          </div>
-        </section>
-
-        <section className="panel settings-section settings-status-section">
-          <div className="settings-status-heading">
-            <SettingsSectionHeading Icon={Icon} icon="nodes" title="System Status" description="Connection health for the services powering this workspace." tone="green" />
-            <span className="settings-all-healthy"><i className="status-dot green" /> All systems operational</span>
-          </div>
-          <div className="settings-service-grid">
-            {services.map((service) => (
-              <article className="settings-service-card" key={service.name}>
-                <span className={`settings-service-icon ${service.tone}`}><Icon name={service.icon} size={15} /></span>
-                <span className="settings-service-copy"><strong>{service.name}</strong><small>{service.detail}</small></span>
-                <span className="settings-service-status"><i className="status-dot green" />{service.status}</span>
-              </article>
-            ))}
-          </div>
-          <p className="settings-status-note">Status snapshot · checked just now</p>
-        </section>
-
-        {canMintApiKey && (
-          <section className="panel settings-section settings-status-section">
-            <SettingsSectionHeading
-              Icon={Icon}
-              icon="settings"
-              title="Personal API Keys"
-              description="Generate a scoped X-API-Key for CLI scripts, CI jobs, or webhooks targeting this workspace."
-              tone="violet"
-            />
-            <div className="settings-fields settings-fields-two">
-              <label className="settings-field" htmlFor="new-api-key-label">
-                <span>Key label</span>
-                <input
-                  id="new-api-key-label"
-                  value={apiKeyLabel}
-                  maxLength={80}
-                  onChange={(event) => setApiKeyLabel(event.target.value)}
-                  placeholder="e.g. local-cli or github-webhook"
-                />
-                <small>Stored as a SHA-256 hash; raw value is displayed once.</small>
-              </label>
-              <div className="settings-field" style={{ justifyContent: 'flex-end' }}>
-                <button
-                  type="button"
-                  disabled={apiKeyBusy}
-                  onClick={handleGenerateApiKey}
-                  className="quick-action primary-action"
-                >
-                  {apiKeyBusy ? 'Generating…' : 'Generate API key'}
-                </button>
-              </div>
-            </div>
-            {apiKeyError && (
-              <div className="settings-feedback error" role="alert" style={{ marginTop: 12 }}>
-                <span>{apiKeyError}</span>
-              </div>
-            )}
-            {createdApiKey?.raw_key && (
-              <div className="settings-feedback" role="status" style={{ marginTop: 12, flexWrap: 'wrap', gap: 8 }}>
-                <span>
-                  Copy now (shown once): <code className="font-mono">{createdApiKey.raw_key}</code>
-                </span>
-                <button type="button" onClick={handleCopyApiKey}>
-                  {copiedKey ? 'Copied!' : 'Copy'}
-                </button>
-              </div>
-            )}
-          </section>
-        )}
-      </div>
+      )}
 
       <footer className="page-footer"><span>Veridex · Workspace settings</span><span>Preferences are saved for this session · BYOK AI settings are encrypted in PostgreSQL</span></footer>
     </form>
