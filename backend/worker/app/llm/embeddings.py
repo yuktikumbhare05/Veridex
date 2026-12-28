@@ -9,6 +9,7 @@ import re
 import httpx
 
 from app.config import settings
+from app.llm.overrides import resolve_ai_config
 
 _TOKEN_RE = re.compile(r"[a-z0-9_.\-/]+")
 
@@ -52,40 +53,45 @@ def cosine_similarity(a: list[float] | None, b: list[float] | None) -> float:
     return dot / (na * nb)
 
 
-async def generate_embedding(text: str) -> tuple[list[float], str]:
+async def generate_embedding(text: str, *, ai_overrides=None) -> tuple[list[float], str]:
     """Generate a 768-dim vector using Gemini, Ollama, or deterministic local fallback."""
     dims = settings.embedding_dimensions
-    if settings.has_primary_llm:
+    active = resolve_ai_config(ai_overrides)
+    if active.has_embedding_key:
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{settings.gemini_embedding_model}:embedContent?key={settings.gemini_api_key}"
+            f"{active.embedding_model}:embedContent"
         )
         payload = {
-            "model": f"models/{settings.gemini_embedding_model}",
+            "model": f"models/{active.embedding_model}",
             "content": {"parts": [{"text": text[:8000]}]},
             "outputDimensionality": dims,
         }
         try:
             async with httpx.AsyncClient(timeout=settings.llm_timeout_ms / 1000.0) as client:
-                resp = await client.post(url, json=payload)
+                resp = await client.post(
+                    url,
+                    headers={"x-goog-api-key": active.embedding_api_key},
+                    json=payload,
+                )
                 if resp.status_code == 200:
                     values = resp.json().get("embedding", {}).get("values", [])
                     if isinstance(values, list) and len(values) == dims:
-                        return [float(v) for v in values], settings.gemini_embedding_model
+                        return [float(v) for v in values], active.embedding_model
         except Exception:
             pass
 
-    if settings.has_ollama:
+    if active.has_ollama:
         try:
             async with httpx.AsyncClient(timeout=settings.llm_timeout_ms / 1000.0) as client:
                 resp = await client.post(
-                    f"{settings.ollama_base_url}/api/embeddings",
-                    json={"model": settings.ollama_embedding_model, "prompt": text[:8000]},
+                    f"{active.ollama_base_url}/api/embeddings",
+                    json={"model": active.ollama_embedding_model, "prompt": text[:8000]},
                 )
                 if resp.status_code == 200:
                     emb = resp.json().get("embedding", [])
                     if isinstance(emb, list) and len(emb) == dims:
-                        return [float(v) for v in emb], settings.ollama_embedding_model
+                        return [float(v) for v in emb], active.ollama_embedding_model
         except Exception:
             pass
 

@@ -11,6 +11,7 @@ import evidenceRoutes from './evidence.routes.js';
 import graphRoutes from './graph.routes.js';
 import casesRoutes from './cases.routes.js';
 import statsRoutes from './stats.routes.js';
+import settingsRoutes from './settings.routes.js';
 import mcpRoutes from './mcp.routes.js';
 
 const apiRouter = Router();
@@ -18,6 +19,7 @@ const apiRouter = Router();
 apiRouter.use('/health', healthRoutes);
 apiRouter.use('/auth', authRoutes);
 apiRouter.use('/workspaces', workspacesRoutes);
+apiRouter.use('/settings', settingsRoutes);
 apiRouter.use('/ingest', ingestRoutes);
 apiRouter.use('/documents', documentsRoutes);
 apiRouter.use('/query', queryRoutes);

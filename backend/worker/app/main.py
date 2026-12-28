@@ -28,6 +28,7 @@ from app.config import settings
 from app.db import PostgresStore
 from app.evals.runner import run_evaluation
 from app.ingestion.pipeline import IngestionPipeline
+from app.llm.overrides import ai_overrides_scope, sanitize_secret
 from app.memory_store import MemoryStore
 from app.query.service import execute_query, stream_query_sse
 from app.schemas import (
@@ -157,6 +158,24 @@ def create_app(*, store: Any | None = None, poll_enabled: bool | None = None) ->
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError):
+        sanitized_errors = []
+        for err in exc.errors():
+            loc = err.get("loc") or ()
+            is_sensitive = any(
+                "ai_overrides" in str(part) or "api_key" in str(part).lower() for part in loc
+            )
+            cleaned_err: dict[str, Any] = {
+                "type": str(err.get("type", "validation_error")),
+                "loc": list(loc),
+                "msg": sanitize_secret(str(err.get("msg", "Invalid value"))),
+            }
+            if not is_sensitive and "input" in err:
+                cleaned_err["input"] = (
+                    sanitize_secret(err["input"])[:120]
+                    if isinstance(err["input"], str)
+                    else "[omitted]"
+                )
+            sanitized_errors.append(cleaned_err)
         return JSONResponse(
             status_code=422,
             content={
@@ -164,7 +183,7 @@ def create_app(*, store: Any | None = None, poll_enabled: bool | None = None) ->
                     "code": "VALIDATION_ERROR",
                     "message": "Request payload failed contract validation.",
                     "request_id": getattr(request.state, "request_id", str(uuid.uuid4())),
-                    "details": {"errors": exc.errors()},
+                    "details": {"errors": sanitized_errors},
                 }
             },
         )
@@ -220,12 +239,17 @@ def create_app(*, store: Any | None = None, poll_enabled: bool | None = None) ->
             metadata=payload.metadata,
         )
         pipeline.register_raw_content(payload.job_id, payload.raw_content)
+        pipeline.register_ai_overrides(payload.job_id, payload.ai_overrides)
 
         async def _run_job() -> None:
             try:
-                await pipeline.process_job(payload.job_id, raw_content=payload.raw_content)
+                await pipeline.process_job(
+                    payload.job_id,
+                    raw_content=payload.raw_content,
+                    ai_overrides=payload.ai_overrides,
+                )
             except Exception as exc:
-                logger.warning("Background ingest job %s failed: %s", payload.job_id, exc)
+                logger.warning("Background ingest job %s failed: %s", payload.job_id, sanitize_secret(exc))
 
         _spawn(_run_job())
 
@@ -278,6 +302,7 @@ def create_app(*, store: Any | None = None, poll_enabled: bool | None = None) ->
             )
 
         force_stage = payload.force_from_stage if payload else None
+        retry_overrides = payload.ai_overrides if payload else None
         target_stage = force_stage or (job.get("stage") if job.get("stage") != "DEAD_LETTER" else "PENDING")
 
         await store_inst.mark_job_stage(
@@ -288,12 +313,17 @@ def create_app(*, store: Any | None = None, poll_enabled: bool | None = None) ->
             last_error=None,
             release_lock=True,
         )
+        pipeline.register_ai_overrides(job_id, retry_overrides)
 
         async def _run_retry() -> None:
             try:
-                await pipeline.process_job(job_id, force_from_stage=force_stage)
+                await pipeline.process_job(
+                    job_id,
+                    force_from_stage=force_stage,
+                    ai_overrides=retry_overrides,
+                )
             except Exception as exc:
-                logger.warning("Background retry job %s failed: %s", job_id, exc)
+                logger.warning("Background retry job %s failed: %s", job_id, sanitize_secret(exc))
 
         _spawn(_run_retry())
 
@@ -351,16 +381,17 @@ def create_app(*, store: Any | None = None, poll_enabled: bool | None = None) ->
 
         async def _run_eval() -> None:
             try:
-                await run_evaluation(
-                    store_inst,
-                    workspace_id=payload.workspace_id,
-                    dataset_name=payload.dataset_name,
-                    limit=payload.limit,
-                    tier_override=payload.tier_override,
-                    run_id=run_id,
-                )
+                with ai_overrides_scope(payload.ai_overrides):
+                    await run_evaluation(
+                        store_inst,
+                        workspace_id=payload.workspace_id,
+                        dataset_name=payload.dataset_name,
+                        limit=payload.limit,
+                        tier_override=payload.tier_override,
+                        run_id=run_id,
+                    )
             except Exception as exc:
-                logger.warning("Background eval run %s failed: %s", run_id, exc)
+                logger.warning("Background eval run %s failed: %s", run_id, sanitize_secret(exc))
 
         _spawn(_run_eval())
 

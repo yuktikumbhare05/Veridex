@@ -24,6 +24,7 @@ from app.ingestion.pdf_extractor import extract_pdf_text
 from app.ingestion.secret_scrubber import scrub_secrets
 from app.ingestion.signal_triage import triage_signal
 from app.llm.embeddings import generate_embedding
+from app.llm.overrides import ai_overrides_scope, sanitize_secret
 from app.schemas import STAGE_ORDER
 
 logger = logging.getLogger(__name__)
@@ -43,9 +44,15 @@ class IngestionPipeline:
         self.store = store
         # In-process raw content cache for freshly enqueued jobs (DB does not persist raw un-scrubbed text)
         self._pending_raw: dict[str, str] = {}
+        # In-process BYOK overrides cache (NEVER persisted to DB or logged)
+        self._pending_ai_overrides: dict[str, Any] = {}
 
     def register_raw_content(self, job_id: str | UUID, raw_content: str) -> None:
         self._pending_raw[str(job_id)] = raw_content
+
+    def register_ai_overrides(self, job_id: str | UUID, ai_overrides: Any | None) -> None:
+        if ai_overrides is not None:
+            self._pending_ai_overrides[str(job_id)] = ai_overrides
 
     async def sweep_and_recover(self) -> list[dict[str, Any]]:
         """Release stale PROCESSING locks so jobs resume from their last checkpoint."""
@@ -58,6 +65,7 @@ class IngestionPipeline:
         raw_content: str | None = None,
         force_from_stage: str | None = None,
         crash_after_stage: str | None = None,
+        ai_overrides: Any | None = None,
     ) -> dict[str, Any]:
         """Run a job from its last persisted checkpoint through READY.
 
@@ -65,6 +73,23 @@ class IngestionPipeline:
         simulate an abrupt worker termination mid-pipeline.
         """
         jid = str(job_id)
+        active_overrides = ai_overrides if ai_overrides is not None else self._pending_ai_overrides.get(jid)
+        with ai_overrides_scope(active_overrides):
+            return await self._process_job_inner(
+                jid,
+                raw_content=raw_content,
+                force_from_stage=force_from_stage,
+                crash_after_stage=crash_after_stage,
+            )
+
+    async def _process_job_inner(
+        self,
+        jid: str,
+        *,
+        raw_content: str | None = None,
+        force_from_stage: str | None = None,
+        crash_after_stage: str | None = None,
+    ) -> dict[str, Any]:
         job = await self.store.get_job(jid)
         if not job:
             raise KeyError(f"Ingestion job '{jid}' not found.")
@@ -117,6 +142,7 @@ class IngestionPipeline:
                         )
                         await self.store.set_document_status(document_id, "READY")
                         self._pending_raw.pop(jid, None)
+                        self._pending_ai_overrides.pop(jid, None)
                         return {
                             "job_id": jid,
                             "status": "READY",
@@ -288,6 +314,7 @@ class IngestionPipeline:
             )
             await self.store.set_document_status(document_id, "READY")
             self._pending_raw.pop(jid, None)
+            self._pending_ai_overrides.pop(jid, None)
 
             return {
                 "job_id": jid,
@@ -301,7 +328,7 @@ class IngestionPipeline:
             }
 
         except Exception as exc:
-            err_msg = str(exc)[:500]
+            err_msg = sanitize_secret(str(exc))[:500]
             # Simulated crash keeps the job locked at its current checkpoint stage
             if err_msg.startswith("SIMULATED_CRASH_"):
                 logger.warning("Simulated crash during job %s: %s", jid, err_msg)
@@ -311,6 +338,8 @@ class IngestionPipeline:
             attempts = int((updated_job or job).get("attempts", 0)) + 1
             max_attempts = int((updated_job or job).get("max_attempts", settings.max_attempts))
             exhausted = attempts >= max_attempts
+            if exhausted:
+                self._pending_ai_overrides.pop(jid, None)
 
             await self.store.mark_job_stage(
                 jid,

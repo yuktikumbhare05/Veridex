@@ -27,6 +27,9 @@ const envSchema = z.object({
   DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(100).max(2500).default(2500),
   WORKER_BASE_URL: z.string().url().default('http://localhost:8000'),
   INTERNAL_SERVICE_TOKEN: z.string().min(8).default('dev-internal-service-token'),
+  // Optional dedicated AES-256-GCM secret for encrypting per-workspace BYOK AI API keys.
+  // Falls back to SHA-256(INTERNAL_SERVICE_TOKEN) when unset (logs warning on startup).
+  AI_KEY_ENCRYPTION_SECRET: z.string().trim().default(''),
   WORKER_MOCK_MODE: booleanFromString.default(false),
   GATEWAY_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(25000),
   SUPABASE_URL: z

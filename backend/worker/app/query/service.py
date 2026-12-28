@@ -9,6 +9,7 @@ from uuid import UUID
 
 from app.config import settings
 from app.llm.embeddings import generate_embedding
+from app.llm.overrides import ai_overrides_scope
 from app.llm.providers import llm_gateway
 from app.query.agent import run_tier2_agent_loop
 from app.query.prompts import build_synthesis_system_prompt, format_evidence_context
@@ -119,6 +120,12 @@ def _deterministic_synthesis(
 
 async def execute_query(store: Any, req: InternalQueryRequest) -> InternalQueryResponse:
     """Execute a full adaptive query pipeline and persist its trace."""
+    with ai_overrides_scope(req.ai_overrides):
+        return await _execute_query_inner(store, req)
+
+
+async def _execute_query_inner(store: Any, req: InternalQueryRequest) -> InternalQueryResponse:
+    """Inner execution body running inside any active ai_overrides ContextVar."""
     started = time.perf_counter()
     entities = await store.list_entities(req.workspace_id)
     decision = route_query(
@@ -222,7 +229,7 @@ async def execute_query(store: Any, req: InternalQueryRequest) -> InternalQueryR
     warnings: list[InternalWarning] = []
     prompt_tokens = 0
     completion_tokens = 0
-    model_name = settings.llm_mode_label
+    model_name = llm_gateway.active_model_label()
 
     if loop_status in {"timeout", "budget_exceeded"}:
         draft_answer = fallback_answer if (chunks or edges) else "INSUFFICIENT_EVIDENCE"
@@ -343,53 +350,54 @@ async def execute_query(store: Any, req: InternalQueryRequest) -> InternalQueryR
 
 async def stream_query_sse(store: Any, req: InternalQueryRequest) -> AsyncIterator[str]:
     """Emit typed SSE frames strictly matching contracts/sse-events.schema.json."""
-    yield format_sse(
-        "status",
-        {"phase": "routing", "message": "Analyzing query complexity and temporal constraints", "step": 0},
-    )
+    with ai_overrides_scope(req.ai_overrides):
+        yield format_sse(
+            "status",
+            {"phase": "routing", "message": "Analyzing query complexity and temporal constraints", "step": 0},
+        )
 
-    response = await execute_query(store, req)
+        response = await execute_query(store, req)
 
-    for step in response.steps:
-        phase = step.get("phase")
-        if phase in {"retrieving", "graph_hop", "verifying"}:
-            yield format_sse(
-                "status",
-                {
-                    "phase": phase,
-                    "message": str(step.get("message") or phase),
-                    "step": min(5, max(0, int(step.get("step", 0)))),
-                    "tier": response.tier,
-                    "elapsed_ms": float(step.get("elapsed_ms", 0.0)),
-                },
-            )
+        for step in response.steps:
+            phase = step.get("phase")
+            if phase in {"retrieving", "graph_hop", "verifying"}:
+                yield format_sse(
+                    "status",
+                    {
+                        "phase": phase,
+                        "message": str(step.get("message") or phase),
+                        "step": min(5, max(0, int(step.get("step", 0)))),
+                        "tier": response.tier,
+                        "elapsed_ms": float(step.get("elapsed_ms", 0.0)),
+                    },
+                )
 
-    for warning in response.warnings:
-        yield format_sse("warning", warning.model_dump(exclude_none=True))
+        for warning in response.warnings:
+            yield format_sse("warning", warning.model_dump(exclude_none=True))
 
-    # Stream answer in clean word-chunk deltas
-    words = response.answer.split(" ")
-    chunk_size = 6
-    for i in range(0, len(words), chunk_size):
-        piece = " ".join(words[i : i + chunk_size])
-        if i + chunk_size < len(words):
-            piece += " "
-        yield format_sse("token", {"delta": piece})
+        # Stream answer in clean word-chunk deltas
+        words = response.answer.split(" ")
+        chunk_size = 6
+        for i in range(0, len(words), chunk_size):
+            piece = " ".join(words[i : i + chunk_size])
+            if i + chunk_size < len(words):
+                piece += " "
+            yield format_sse("token", {"delta": piece})
 
-    for cite in response.citations:
-        yield format_sse("citation", cite.model_dump(mode="json", exclude_none=True))
+        for cite in response.citations:
+            yield format_sse("citation", cite.model_dump(mode="json", exclude_none=True))
 
-    yield format_sse(
-        "done",
-        {
-            "status": response.status,
-            "trace_id": str(response.trace_id),
-            "latency_ms": response.latency_ms,
-            "tier": response.tier,
-            "escalated_from_tier": response.escalated_from_tier,
-            "citations_valid": response.citations_valid,
-            "verification_verdict": response.verification_verdict,
-            "answer": response.answer,
-            "token_usage": response.token_usage.model_dump(),
-        },
-    )
+        yield format_sse(
+            "done",
+            {
+                "status": response.status,
+                "trace_id": str(response.trace_id),
+                "latency_ms": response.latency_ms,
+                "tier": response.tier,
+                "escalated_from_tier": response.escalated_from_tier,
+                "citations_valid": response.citations_valid,
+                "verification_verdict": response.verification_verdict,
+                "answer": response.answer,
+                "token_usage": response.token_usage.model_dump(),
+            },
+        )

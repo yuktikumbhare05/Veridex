@@ -66,6 +66,17 @@ process.on('SIGTERM', () => void shutdown('SIGTERM'));
 process.on('SIGINT', () => void shutdown('SIGINT'));
 
 server.listen(env.PORT, () => {
+  if (!env.AI_KEY_ENCRYPTION_SECRET) {
+    process.stderr.write(
+      `${JSON.stringify({
+        level: 'warn',
+        event: 'ai_key_encryption_secret_fallback',
+        message:
+          'AI_KEY_ENCRYPTION_SECRET is unset; deriving BYOK AES-256-GCM encryption key from INTERNAL_SERVICE_TOKEN. Set a dedicated AI_KEY_ENCRYPTION_SECRET in production.',
+        timestamp: new Date().toISOString(),
+      })}\n`
+    );
+  }
   process.stdout.write(
     `${JSON.stringify({
       level: 'info',

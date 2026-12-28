@@ -579,8 +579,29 @@ export async function retryOnColdStart(
 export const apiClient = {
   get: (path, options = {}) => apiRequest(path, { ...options, method: 'GET' }),
   post: (path, body, options = {}) => apiRequest(path, { ...options, method: 'POST', body }),
+  put: (path, body, options = {}) => apiRequest(path, { ...options, method: 'PUT', body }),
   patch: (path, body, options = {}) => apiRequest(path, { ...options, method: 'PATCH', body }),
   delete: (path, options = {}) => apiRequest(path, { ...options, method: 'DELETE' }),
 };
+
+export function getWorkspaceAiConfig({ onRetry, signal, ...options } = {}) {
+  return retryOnColdStart(
+    ({ signal: attemptSignal }) =>
+      apiClient.get('/settings/ai-config', { ...options, signal: attemptSignal }),
+    { signal, onRetry },
+  );
+}
+
+export function updateWorkspaceAiConfig(payload, options = {}) {
+  return apiClient.put('/settings/ai-config', payload, options);
+}
+
+export function resetWorkspaceAiConfig(options = {}) {
+  return apiClient.delete('/settings/ai-config', options);
+}
+
+export function testWorkspaceAiConfig(payload, options = {}) {
+  return apiClient.post('/settings/ai-config/test', payload, options);
+}
 
 export default apiClient;

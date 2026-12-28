@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { env } from '../config/env.js';
+import { redactSensitiveText } from '../middleware/requestLogger.js';
+import { getWorkspaceAiOverrides } from './aiConfig.service.js';
 
 const DEFAULT_TIMEOUT_MS = Math.min(env.GATEWAY_TIMEOUT_MS, 25000);
 
@@ -10,8 +12,32 @@ function buildHeaders(extra = {}) {
   };
 }
 
+/**
+ * Attach decrypted workspace ai_overrides in memory for internal Worker calls.
+ * Leaves payload completely untouched when mode is 'platform_default' or unset.
+ * Never logs payload or ai_overrides contents.
+ */
+async function attachWorkspaceAiOverrides(payload) {
+  if (!payload || typeof payload !== 'object') return payload;
+  if (Object.prototype.hasOwnProperty.call(payload, 'ai_overrides')) {
+    if (!payload.ai_overrides) {
+      const { ai_overrides: _unused, ...rest } = payload;
+      return rest;
+    }
+    return payload;
+  }
+  if (!payload.workspace_id || env.WORKER_MOCK_MODE) {
+    return payload;
+  }
+  const overrides = await getWorkspaceAiOverrides(payload.workspace_id);
+  if (!overrides) {
+    return payload;
+  }
+  return { ...payload, ai_overrides: overrides };
+}
+
 function createWorkerError(message, statusCode = 502, code = 'WORKER_ERROR', details) {
-  const err = new Error(message);
+  const err = new Error(redactSensitiveText(message));
   err.statusCode = statusCode;
   err.code = code;
   if (details !== undefined) err.details = details;
@@ -51,7 +77,9 @@ async function parseJsonResponse(res) {
 
   if (!res.ok) {
     const code = payload?.error?.code ?? 'WORKER_ERROR';
-    const message = payload?.error?.message ?? `Worker responded with HTTP ${res.status}`;
+    const message = redactSensitiveText(
+      payload?.error?.message ?? `Worker responded with HTTP ${res.status}`
+    );
     throw createWorkerError(message, res.status >= 400 ? res.status : 502, code);
   }
 
@@ -180,12 +208,13 @@ export async function enqueueIngest(payload, { timeoutMs = DEFAULT_TIMEOUT_MS } 
     };
   }
 
+  const enrichedPayload = await attachWorkspaceAiOverrides(payload);
   const res = await fetchWithTimeout(
     `${env.WORKER_BASE_URL}/internal/ingest/enqueue`,
     {
       method: 'POST',
       headers: buildHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(payload),
+      body: JSON.stringify(enrichedPayload),
     },
     timeoutMs
   );
@@ -205,12 +234,13 @@ export async function retryIngest(jobId, payload = {}, { timeoutMs = DEFAULT_TIM
     };
   }
 
+  const enrichedPayload = await attachWorkspaceAiOverrides(payload);
   const res = await fetchWithTimeout(
     `${env.WORKER_BASE_URL}/internal/ingest/retry/${encodeURIComponent(jobId)}`,
     {
       method: 'POST',
       headers: buildHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(payload),
+      body: JSON.stringify(enrichedPayload),
     },
     timeoutMs
   );
@@ -225,6 +255,7 @@ export async function executeQuery(payload, { timeoutMs = DEFAULT_TIMEOUT_MS } =
     return buildMockQueryResponse(payload);
   }
 
+  const enrichedPayload = await attachWorkspaceAiOverrides(payload);
   const res = await fetchWithTimeout(
     `${env.WORKER_BASE_URL}/internal/query/execute`,
     {
@@ -233,7 +264,7 @@ export async function executeQuery(payload, { timeoutMs = DEFAULT_TIMEOUT_MS } =
         'Content-Type': 'application/json',
         Accept: 'application/json',
       }),
-      body: JSON.stringify({ ...payload, stream: false }),
+      body: JSON.stringify({ ...enrichedPayload, stream: false }),
     },
     timeoutMs
   );
@@ -287,6 +318,7 @@ export async function executeQueryStream(
     else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
   }
 
+  const enrichedPayload = await attachWorkspaceAiOverrides(payload);
   let res;
   try {
     res = await fetch(`${env.WORKER_BASE_URL}/internal/query/execute`, {
@@ -295,7 +327,7 @@ export async function executeQueryStream(
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
       }),
-      body: JSON.stringify({ ...payload, stream: true }),
+      body: JSON.stringify({ ...enrichedPayload, stream: true }),
       signal: controller.signal,
     });
   } catch (err) {
@@ -346,12 +378,13 @@ export async function replayEval(payload, { timeoutMs = DEFAULT_TIMEOUT_MS } = {
     };
   }
 
+  const enrichedPayload = await attachWorkspaceAiOverrides(payload);
   const res = await fetchWithTimeout(
     `${env.WORKER_BASE_URL}/internal/eval/replay`,
     {
       method: 'POST',
       headers: buildHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(payload),
+      body: JSON.stringify(enrichedPayload),
     },
     timeoutMs
   );

@@ -3902,8 +3902,530 @@ td:first-child {
 }
 
 .settings-knowledge-section,
-.settings-status-section {
+.settings-status-section,
+.settings-byok-section {
   grid-column: 1 / -1;
+}
+
+/* BYOK AI Providers & API Keys */
+.byok-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.byok-heading-copy {
+  margin-bottom: 0;
+}
+
+.byok-header-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.byok-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid rgba(145, 162, 201, 0.16);
+  border-radius: 999px;
+  color: #a9b6d0;
+  background: rgba(145, 162, 201, 0.08);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.byok-pill .status-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.byok-pill.emerald {
+  border-color: rgba(52, 211, 153, 0.28);
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.byok-pill.amber {
+  border-color: rgba(251, 191, 36, 0.3);
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.byok-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 13px;
+  padding: 9px 12px;
+  border: 1px solid rgba(145, 162, 201, 0.16);
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.byok-banner.amber {
+  border-color: rgba(251, 191, 36, 0.28);
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.byok-banner.info {
+  border-color: rgba(138, 114, 255, 0.28);
+  color: #d4caff;
+  background: rgba(129, 101, 238, 0.1);
+}
+
+.byok-banner.success {
+  border-color: rgba(52, 211, 153, 0.28);
+  color: #86efac;
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.byok-banner.error {
+  border-color: rgba(248, 113, 113, 0.28);
+  color: #fca5a5;
+  background: rgba(220, 38, 38, 0.1);
+}
+
+.byok-banner-dismiss {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.byok-top-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 14px;
+}
+
+.byok-control-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.byok-label {
+  color: #adb7cb;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.byok-segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgba(145, 162, 201, 0.14);
+  border-radius: 9px;
+  background: rgba(8, 14, 27, 0.56);
+}
+
+.byok-segmented button {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: #8c98b3;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+
+.byok-segmented button.is-selected {
+  border-color: rgba(153, 135, 255, 0.44);
+  color: #f0edff;
+  background: rgba(130, 105, 255, 0.22);
+}
+
+.byok-segmented button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.byok-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+  transition: opacity 150ms ease;
+}
+
+.byok-provider-grid.is-muted,
+.byok-advanced.is-muted {
+  opacity: 0.7;
+}
+
+.byok-provider-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid rgba(145, 162, 201, 0.13);
+  border-radius: 10px;
+  background: rgba(9, 15, 29, 0.52);
+}
+
+.byok-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.byok-card-head h3 {
+  margin: 0;
+  color: #e4e9f5;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.byok-card-head small {
+  display: block;
+  margin-top: 2px;
+  color: #7c89a4;
+  font-size: 10px;
+}
+
+.byok-key-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.byok-secret-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.byok-secret-wrap input {
+  padding-right: 34px !important;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.byok-eye-btn {
+  position: absolute;
+  right: 6px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  color: #8c98b3;
+  background: transparent;
+  cursor: pointer;
+}
+
+.byok-eye-btn:hover:not(:disabled) {
+  color: #e2e8f6;
+  background: rgba(145, 162, 201, 0.12);
+}
+
+.byok-eye-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.byok-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.byok-chip {
+  padding: 3px 8px;
+  border: 1px solid rgba(145, 162, 201, 0.16);
+  border-radius: 999px;
+  color: #9ba8c4;
+  background: rgba(255, 255, 255, 0.025);
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 9px;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.byok-chip:hover:not(:disabled) {
+  border-color: rgba(138, 114, 255, 0.4);
+  color: #dfd8ff;
+}
+
+.byok-chip.is-selected {
+  border-color: rgba(138, 114, 255, 0.5);
+  color: #ece8ff;
+  background: rgba(129, 101, 238, 0.22);
+}
+
+.byok-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.byok-clear-btn {
+  padding: 3px 7px;
+  border: 1px solid rgba(248, 113, 113, 0.28);
+  border-radius: 5px;
+  color: #fca5a5;
+  background: rgba(220, 38, 38, 0.08);
+  font-size: 9px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.byok-clear-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.byok-link-btn {
+  padding: 2px 4px;
+  border: 0;
+  color: #b4a2ff;
+  background: transparent;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.byok-card-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: auto;
+}
+
+.byok-test-btn,
+.byok-secondary-btn,
+.byok-reset-btn,
+.byok-danger-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, opacity 140ms ease;
+}
+
+.byok-test-btn,
+.byok-secondary-btn {
+  border: 1px solid rgba(138, 114, 255, 0.34);
+  color: #ddd6ff;
+  background: rgba(129, 101, 238, 0.14);
+}
+
+.byok-test-btn:hover:not(:disabled),
+.byok-secondary-btn:hover:not(:disabled) {
+  border-color: rgba(153, 135, 255, 0.55);
+  background: rgba(129, 101, 238, 0.22);
+}
+
+.byok-reset-btn {
+  border: 1px solid rgba(145, 162, 201, 0.18);
+  color: #a9b6d0;
+  background: transparent;
+}
+
+.byok-reset-btn:hover:not(:disabled) {
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #fca5a5;
+}
+
+.byok-danger-btn {
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+  background: rgba(220, 38, 38, 0.22);
+}
+
+.byok-test-btn:disabled,
+.byok-secondary-btn:disabled,
+.byok-reset-btn:disabled,
+.byok-danger-btn:disabled,
+.byok-save-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.byok-advanced {
+  margin-bottom: 12px;
+  border: 1px solid rgba(145, 162, 201, 0.13);
+  border-radius: 10px;
+  background: rgba(9, 15, 29, 0.38);
+  overflow: hidden;
+}
+
+.byok-advanced-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border: 0;
+  color: #d6deef;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.byok-advanced-toggle strong {
+  display: block;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.byok-advanced-toggle small {
+  display: block;
+  margin-top: 2px;
+  color: #7c89a4;
+  font-size: 10px;
+}
+
+.byok-chevron {
+  font-size: 16px;
+  color: #8c98b3;
+  transition: transform 150ms ease;
+}
+
+.byok-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.byok-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 14px 14px;
+  border-top: 1px solid rgba(145, 162, 201, 0.09);
+}
+
+.byok-amber-note {
+  margin-top: 12px;
+  padding: 8px 10px;
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  border-radius: 7px;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.09);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.byok-inline-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.byok-key-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.byok-test-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 11px;
+}
+
+.byok-test-result.is-ok {
+  border-color: rgba(52, 211, 153, 0.3);
+  color: #86efac;
+  background: rgba(16, 185, 129, 0.11);
+}
+
+.byok-test-result.is-fail {
+  border-color: rgba(248, 113, 113, 0.3);
+  color: #fca5a5;
+  background: rgba(220, 38, 38, 0.11);
+}
+
+.byok-test-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.byok-test-copy {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.byok-test-copy strong {
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.byok-test-copy span {
+  font-size: 10px;
+  opacity: 0.92;
+}
+
+.byok-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(145, 162, 201, 0.1);
+}
+
+.byok-actions-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.byok-confirm-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  color: #fca5a5;
+}
+
+.byok-save-btn {
+  width: auto;
+  min-width: 136px;
+  padding: 0 14px;
+  font-size: 11px;
 }
 
 .settings-section-heading {
@@ -4303,8 +4825,14 @@ td:first-child {
   }
 
   .settings-knowledge-section,
-  .settings-status-section {
+  .settings-status-section,
+  .settings-byok-section {
     grid-column: auto;
+  }
+
+  .byok-top-controls,
+  .byok-provider-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -4313,6 +4841,17 @@ td:first-child {
     align-items: flex-start;
     flex-direction: column;
     gap: 12px;
+  }
+
+  .byok-header,
+  .byok-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .byok-header-badges,
+  .byok-key-state {
+    justify-content: flex-start;
   }
 
   .settings-service-grid {
@@ -8068,6 +8607,122 @@ select.ingestion-input {
 .app-shell[data-theme="Light"] .admin-count-pill {
   border-color: rgba(39, 155, 164, 0.18);
   background-color: rgba(39, 155, 164, 0.08);
+}
+
+.app-shell[data-theme="Light"] .byok-segmented {
+  border-color: rgba(77, 94, 121, 0.18);
+  background: #edf1f8;
+}
+
+.app-shell[data-theme="Light"] .byok-segmented button {
+  color: #55647c;
+}
+
+.app-shell[data-theme="Light"] .byok-segmented button.is-selected {
+  border-color: rgba(105, 82, 206, 0.34);
+  color: #4f3ab0;
+  background: #ffffff;
+}
+
+.app-shell[data-theme="Light"] .byok-provider-card,
+.app-shell[data-theme="Light"] .byok-advanced {
+  border-color: rgba(77, 94, 121, 0.16);
+  background: #f6f8fc;
+}
+
+.app-shell[data-theme="Light"] .byok-card-head h3,
+.app-shell[data-theme="Light"] .byok-advanced-toggle strong {
+  color: #1f2d42;
+}
+
+.app-shell[data-theme="Light"] .byok-pill.emerald,
+.app-shell[data-theme="Light"] .byok-pill.emerald * {
+  border-color: rgba(16, 155, 110, 0.28);
+  color: #0f7653;
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.app-shell[data-theme="Light"] .byok-pill.amber,
+.app-shell[data-theme="Light"] .byok-banner.amber,
+.app-shell[data-theme="Light"] .byok-banner.amber *,
+.app-shell[data-theme="Light"] .byok-amber-note,
+.app-shell[data-theme="Light"] .byok-amber-note * {
+  border-color: rgba(217, 119, 6, 0.28);
+  color: #92400e;
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.app-shell[data-theme="Light"] .byok-banner.info {
+  border-color: rgba(105, 82, 206, 0.28);
+  color: #4f3ab0;
+  background: rgba(129, 101, 238, 0.08);
+}
+
+.app-shell[data-theme="Light"] .byok-banner.success,
+.app-shell[data-theme="Light"] .byok-test-result.is-ok,
+.app-shell[data-theme="Light"] .byok-test-result.is-ok * {
+  border-color: rgba(16, 155, 110, 0.28);
+  color: #166534;
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.app-shell[data-theme="Light"] .byok-banner.error,
+.app-shell[data-theme="Light"] .byok-test-result.is-fail,
+.app-shell[data-theme="Light"] .byok-test-result.is-fail *,
+.app-shell[data-theme="Light"] .byok-clear-btn,
+.app-shell[data-theme="Light"] .byok-confirm-reset {
+  border-color: rgba(220, 38, 38, 0.26);
+  color: #991b1b;
+  background: rgba(220, 38, 38, 0.08);
+}
+
+.app-shell[data-theme="Light"] .byok-confirm-reset {
+  border: 0;
+  background: transparent;
+}
+
+.app-shell[data-theme="Light"] .byok-chip {
+  border-color: rgba(77, 94, 121, 0.2);
+  color: #4a5971;
+  background: #ffffff;
+}
+
+.app-shell[data-theme="Light"] .byok-chip.is-selected {
+  border-color: rgba(105, 82, 206, 0.4);
+  color: #4f3ab0;
+  background: rgba(129, 101, 238, 0.1);
+}
+
+.app-shell[data-theme="Light"] .byok-test-btn,
+.app-shell[data-theme="Light"] .byok-secondary-btn {
+  border-color: rgba(105, 82, 206, 0.34);
+  color: #4f3ab0;
+  background: rgba(129, 101, 238, 0.09);
+}
+
+.app-shell[data-theme="Light"] .byok-reset-btn {
+  border-color: rgba(77, 94, 121, 0.22);
+  color: #4a5971;
+  background: #ffffff;
+}
+
+.app-shell[data-theme="Light"] .byok-danger-btn {
+  border-color: rgba(220, 38, 38, 0.35);
+  color: #991b1b;
+  background: rgba(220, 38, 38, 0.1);
+}
+
+.app-shell[data-theme="Light"] .byok-save-btn,
+.app-shell[data-theme="Light"] .byok-save-btn * {
+  color: #ffffff;
+}
+
+.app-shell[data-theme="Light"] .byok-link-btn {
+  color: #5943bd;
+}
+
+.app-shell[data-theme="Light"] .byok-actions {
+  border-top-color: rgba(77, 94, 121, 0.14);
 }
 
 .auth-shell[data-theme="Light"] {

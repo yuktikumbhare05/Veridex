@@ -272,7 +272,7 @@ async def extract_chunk_graph(
 
     Returns (GraphExtractionPayload, cache_hit).
     """
-    model_version = settings.llm_mode_label if llm_gateway.has_configured_provider() else "deterministic-v3.1"
+    model_version = llm_gateway.active_model_label() if llm_gateway.has_configured_provider() else "deterministic-v3.1"
 
     cached = await store.get_extraction_cache(content_hash, model_version)
     if cached is not None:

@@ -2,18 +2,42 @@ import crypto from 'node:crypto';
 
 const REDACT_PATTERNS = [
   /AKIA[0-9A-Z]{16}/g,
+  /AIza[0-9A-Za-z_\-]{20,}/g,
+  /gsk_[0-9A-Za-z_\-]{20,}/g,
   /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
   /postgres(?:ql)?:\/\/[^\s'"]+/gi,
   /Bearer\s+[A-Za-z0-9._\-]+/gi,
+  /([?&]key=)[^&\s'"]+/gi,
 ];
+
+const SENSITIVE_KEY_PATTERN = /^(?:ai_overrides|.*_api_key(?:_enc)?|api_key|authorization|x-goog-api-key|x-internal-service-token)$/i;
 
 export function redactSensitiveText(input) {
   if (typeof input !== 'string') return input;
   let output = input;
   for (const pattern of REDACT_PATTERNS) {
-    output = output.replace(pattern, '[REDACTED]');
+    output = output.replace(pattern, (match, prefix) =>
+      typeof prefix === 'string' && prefix.includes('key=') ? `${prefix}[REDACTED]` : '[REDACTED]'
+    );
   }
   return output;
+}
+
+export function redactSensitiveObject(value, depth = 0) {
+  if (depth > 6 || value === null || value === undefined) return value;
+  if (typeof value === 'string') return redactSensitiveText(value);
+  if (Array.isArray(value)) return value.map((item) => redactSensitiveObject(item, depth + 1));
+  if (typeof value !== 'object') return value;
+
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (SENSITIVE_KEY_PATTERN.test(k)) {
+      out[k] = '[REDACTED]';
+    } else {
+      out[k] = redactSensitiveObject(v, depth + 1);
+    }
+  }
+  return out;
 }
 
 export function requestLogger(req, res, next) {

@@ -13,6 +13,8 @@ import random
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Generic, TypeVar
 
+from app.llm.overrides import sanitize_secret
+
 T = TypeVar("T")
 
 
@@ -75,10 +77,12 @@ class LLMCircuitBreaker:
                 except asyncio.TimeoutError:
                     errors.append(f"{provider_name}[attempt {attempt}]: timeout")
                 except RetryableLLMError as exc:
-                    errors.append(f"{provider_name}[attempt {attempt}]: {exc}")
+                    errors.append(f"{provider_name}[attempt {attempt}]: {sanitize_secret(exc)}")
                 except Exception as exc:
                     # Non-retryable client/schema errors fail over directly to the next provider.
-                    errors.append(f"{provider_name}[attempt {attempt}]: {type(exc).__name__}: {exc}")
+                    errors.append(
+                        f"{provider_name}[attempt {attempt}]: {type(exc).__name__}: {sanitize_secret(exc)}"
+                    )
                     break
 
                 if attempt < self.max_attempts_per_provider:

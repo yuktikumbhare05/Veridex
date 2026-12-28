@@ -2,11 +2,63 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+_SAFE_MODEL_RE = re.compile(r"^[a-zA-Z0-9._:/-]+$")
+
+
+class AIOverrides(BaseModel):
+    """Per-request BYOK provider/key/model overrides sent by the Express Gateway."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    llm_provider: Literal["auto", "gemini", "groq"] | None = None
+    gemini_api_key: str | None = Field(default=None, max_length=512, repr=False)
+    gemini_model: str | None = Field(default=None, max_length=120)
+    groq_api_key: str | None = Field(default=None, max_length=512, repr=False)
+    groq_model: str | None = Field(default=None, max_length=120)
+    embedding_api_key: str | None = Field(default=None, max_length=512, repr=False)
+    embedding_model: str | None = Field(default=None, max_length=120)
+
+    @field_validator("gemini_model", "groq_model", "embedding_model")
+    @classmethod
+    def validate_model_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if ".." in cleaned or not _SAFE_MODEL_RE.fullmatch(cleaned):
+            raise ValueError("Model name contains invalid characters.")
+        return cleaned
+
+    @field_validator("gemini_api_key", "groq_api_key", "embedding_api_key")
+    @classmethod
+    def strip_optional_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    def __repr__(self) -> str:
+        return (
+            "AIOverrides("
+            f"llm_provider={self.llm_provider!r}, "
+            f"gemini_model={self.gemini_model!r}, "
+            f"gemini_key_set={bool(self.gemini_api_key)}, "
+            f"groq_model={self.groq_model!r}, "
+            f"groq_key_set={bool(self.groq_api_key)}, "
+            f"embedding_model={self.embedding_model!r}, "
+            f"embedding_key_set={bool(self.embedding_api_key)})"
+        )
+
+    def __str__(self) -> str:
+        return repr(self)
 
 AccessScope = Literal["public", "internal", "restricted"]
 QueryTier = Literal["TIER_0_DIRECT", "TIER_1_RERANKED", "TIER_2_AGENTIC"]
@@ -158,6 +210,7 @@ class EnqueueIngestRequest(BaseModel):
     raw_content: str = Field(min_length=1)
     metadata: dict[str, Any] = Field(default_factory=dict)
     request_id: str | None = None
+    ai_overrides: AIOverrides | None = Field(default=None, repr=False)
 
 
 class RetryIngestRequest(BaseModel):
@@ -166,6 +219,7 @@ class RetryIngestRequest(BaseModel):
     workspace_id: UUID | None = None
     force_from_stage: Literal["PENDING", "PARSED", "CHUNKED", "EMBEDDED", "GRAPH_EXTRACTED"] | None = None
     request_id: str | None = None
+    ai_overrides: AIOverrides | None = Field(default=None, repr=False)
 
 
 class EnqueueIngestResponse(BaseModel):
@@ -191,6 +245,7 @@ class InternalQueryRequest(BaseModel):
     stream: bool = False
     max_steps: int = Field(default=5, ge=1, le=5)
     timeout_ms: int = Field(default=20000, ge=1000, le=20000)
+    ai_overrides: AIOverrides | None = Field(default=None, repr=False)
 
 
 class InternalCitation(BaseModel):
@@ -254,6 +309,7 @@ class EvalReplayRequest(BaseModel):
     limit: int | None = Field(default=None, ge=1, le=100)
     tier_override: QueryTier | None = None
     request_id: str | None = None
+    ai_overrides: AIOverrides | None = Field(default=None, repr=False)
 
 
 class EvalReplayResponse(BaseModel):
