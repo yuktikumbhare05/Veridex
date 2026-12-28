@@ -1,11 +1,13 @@
 import { queryWithTimeout } from '../config/db.js';
 import { AppError } from '../middleware/errorHandler.js';
+import { workerClient } from '../services/workerClient.js';
 
 /**
  * GET /api/v1/workspaces
  * Returns the workspace scoped to the authenticated API key.
  */
 export async function listWorkspaces(req, res, next) {
+  workerClient.wakeWorker?.();
   try {
     const result = await queryWithTimeout(
       `SELECT id, name, created_at

@@ -146,3 +146,35 @@ describe('auth middleware — SHA-256 hashing, workspace isolation & RBAC', () =
     expect(() => assertScopeAllowed(req, 'restricted')).toThrowError(/restricted/);
   });
 });
+
+describe('workerClient.wakeWorker — non-blocking 60s throttled wake-up', () => {
+  it('fires GET /internal/health with service token, throttles for 60s, and swallows errors', async () => {
+    const { wakeWorker, _resetWakeWorkerThrottleForTest } = await import(
+      '../../src/services/workerClient.js'
+    );
+    _resetWakeWorkerThrottleForTest();
+
+    const fetchMock = vi.fn().mockRejectedValue(new Error('ECONNREFUSED'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const first = wakeWorker();
+      const second = wakeWorker();
+
+      expect(first).toBe(true);
+      expect(second).toBe(false);
+
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, options] = fetchMock.mock.calls[0];
+      expect(url).toMatch(/\/internal\/health$/);
+      expect(options.method).toBe('GET');
+      expect(options.headers['X-Internal-Service-Token']).toBeTruthy();
+    } finally {
+      _resetWakeWorkerThrottleForTest();
+      vi.unstubAllGlobals();
+    }
+  });
+});

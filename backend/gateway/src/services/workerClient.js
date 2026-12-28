@@ -385,6 +385,65 @@ export async function getHealth({ timeoutMs = 5000 } = {}) {
   return parseJsonResponse(res);
 }
 
+const WORKER_WAKE_THROTTLE_MS = 60_000;
+let lastWorkerWakeAt = 0;
+
+function resolveWorkerBaseUrl() {
+  const fromEnv =
+    (typeof process !== 'undefined' && process.env?.WORKER_URL?.trim()) ||
+    env.WORKER_BASE_URL ||
+    '';
+  return fromEnv.replace(/\/+$/, '');
+}
+
+/**
+ * Fire-and-forget non-blocking ping to wake a cold-starting Worker (/internal/health).
+ * Throttled in-memory to at most once every 60s and no-ops when WORKER_MOCK_MODE is enabled.
+ */
+export function wakeWorker() {
+  if (env.WORKER_MOCK_MODE) {
+    return false;
+  }
+
+  const baseUrl = resolveWorkerBaseUrl();
+  if (!baseUrl) {
+    return false;
+  }
+
+  const now = Date.now();
+  if (now - lastWorkerWakeAt < WORKER_WAKE_THROTTLE_MS) {
+    return false;
+  }
+  lastWorkerWakeAt = now;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
+  if (typeof timer.unref === 'function') {
+    timer.unref();
+  }
+
+  Promise.resolve()
+    .then(() =>
+      fetch(`${baseUrl}/internal/health`, {
+        method: 'GET',
+        headers: buildHeaders({ Accept: 'application/json' }),
+        signal: controller.signal,
+      })
+    )
+    .catch(() => {
+      // Swallow wake-up errors silently so public requests never fail.
+    })
+    .finally(() => {
+      clearTimeout(timer);
+    });
+
+  return true;
+}
+
+export function _resetWakeWorkerThrottleForTest() {
+  lastWorkerWakeAt = 0;
+}
+
 export const workerClient = {
   enqueueIngest,
   retryIngest,
@@ -392,4 +451,5 @@ export const workerClient = {
   executeQueryStream,
   replayEval,
   getHealth,
+  wakeWorker,
 };

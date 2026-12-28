@@ -1,4 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  COLD_START_MAX_WAIT_MS,
+  COLD_START_RETRY_INTERVAL_MS,
+  prewarmGateway,
+  retryOnColdStart,
+} from '../services/apiClient.js';
 
 const DEFAULT_API_BASE_URL = 'http://localhost:4000/api/v1';
 const API_KEY_STORAGE_KEY = 'veridex_api_key';
@@ -99,14 +105,26 @@ function persistAuthSession(apiKey, workspace) {
   }
 }
 
-async function verifyWorkspaceApiKey(rawApiKey) {
+async function verifyWorkspaceApiKey(rawApiKey, { signal } = {}) {
   const apiKey = String(rawApiKey || '').trim();
   if (!apiKey) {
-    throw new Error('Please enter an API key.');
+    const err = new Error('Please enter an API key.');
+    err.retryable = false;
+    throw err;
   }
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), AUTH_TIMEOUT_MS);
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, AUTH_TIMEOUT_MS);
+
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
 
   let response;
   try {
@@ -119,26 +137,59 @@ async function verifyWorkspaceApiKey(rawApiKey) {
       signal: controller.signal,
     });
   } catch {
-    throw new Error(GATEWAY_UNREACHABLE_MESSAGE);
+    if (signal?.aborted && !timedOut) {
+      const abortErr = new Error('Sign-in cancelled.');
+      abortErr.name = 'AbortError';
+      abortErr.retryable = false;
+      throw abortErr;
+    }
+    const err = new Error(GATEWAY_UNREACHABLE_MESSAGE);
+    err.retryable = true;
+    throw err;
   } finally {
     clearTimeout(timeoutId);
+    if (signal) signal.removeEventListener('abort', onExternalAbort);
   }
 
   if (response.status === 401) {
-    throw new Error(INVALID_API_KEY_MESSAGE);
+    const err = new Error(INVALID_API_KEY_MESSAGE);
+    err.status = 401;
+    err.retryable = false;
+    throw err;
+  }
+
+  if (response.status === 403) {
+    let message = 'Access denied for this API key.';
+    try {
+      const payload = await response.json();
+      const extracted = payload?.error?.message || payload?.message;
+      if (typeof extracted === 'string' && extracted.trim()) {
+        message = extracted.trim();
+      }
+    } catch {
+      // Keep fallback message.
+    }
+    const err = new Error(message);
+    err.status = 403;
+    err.retryable = false;
+    throw err;
   }
 
   if (!response.ok) {
     let message = `Authentication failed (HTTP ${response.status}).`;
     try {
       const payload = await response.json();
-      if (typeof payload?.message === 'string' && payload.message.trim()) {
-        message = payload.message.trim();
+      const extracted = payload?.error?.message || payload?.message;
+      if (typeof extracted === 'string' && extracted.trim()) {
+        message = extracted.trim();
       }
     } catch {
       // Keep safe HTTP fallback message.
     }
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = response.status;
+    err.retryable = response.status === 502 || response.status === 503 || response.status === 504;
+    throw err;
   }
 
   let data = null;
@@ -302,7 +353,7 @@ function LiveTracePreview({ isLight }) {
       </div>
 
       <div className="px-4 py-4">
-        <div className="w-full max-w-[368px] mr-auto">
+        <div className="w-full max-w-[396px] mr-auto">
           <div
             className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors duration-200 hover:border-indigo-400/30 ${nodeSurface}`}
           >
@@ -311,7 +362,7 @@ function LiveTracePreview({ isLight }) {
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span
-                    className={`font-mono text-[11.5px] font-semibold ${
+                    className={`shrink-0 whitespace-nowrap font-mono text-[11.5px] font-semibold ${
                       isLight ? 'text-slate-900' : 'text-slate-100'
                     }`}
                   >
@@ -367,7 +418,7 @@ function LiveTracePreview({ isLight }) {
           <circle cx="210" cy="25" r="2" fill="#5cc9d6" fillOpacity="0.7" />
         </svg>
 
-        <div className="mx-auto w-full max-w-[368px]">
+        <div className="mx-auto w-full max-w-[396px]">
           <div
             className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors duration-200 hover:border-indigo-400/30 ${nodeSurface}`}
           >
@@ -376,7 +427,7 @@ function LiveTracePreview({ isLight }) {
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span
-                    className={`font-mono text-[11.5px] font-semibold ${
+                    className={`shrink-0 whitespace-nowrap font-mono text-[11.5px] font-semibold ${
                       isLight ? 'text-slate-900' : 'text-slate-100'
                     }`}
                   >
@@ -387,7 +438,7 @@ function LiveTracePreview({ isLight }) {
                       isLight ? 'text-slate-600' : 'text-slate-300'
                     }`}
                   >
-                    Redis pool cap · verified relation
+                    Redis pool cap · verified
                   </span>
                 </div>
               </div>
@@ -432,7 +483,7 @@ function LiveTracePreview({ isLight }) {
           <circle cx="332" cy="25" r="2" fill="#54d9aa" fillOpacity="0.8" />
         </svg>
 
-        <div className="ml-auto w-full max-w-[368px]">
+        <div className="ml-auto w-full max-w-[396px]">
           <div
             className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors duration-200 hover:border-emerald-400/35 ${
               isLight
@@ -445,7 +496,7 @@ function LiveTracePreview({ isLight }) {
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span
-                    className={`font-mono text-[11.5px] font-semibold ${
+                    className={`shrink-0 whitespace-nowrap font-mono text-[11.5px] font-semibold ${
                       isLight ? 'text-slate-900' : 'text-slate-100'
                     }`}
                   >
@@ -496,20 +547,67 @@ function LiveTracePreview({ isLight }) {
 function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
   const [loadingTarget, setLoadingTarget] = useState(null);
   const [error, setError] = useState('');
+  const [wakingNotice, setWakingNotice] = useState('');
+  const [gatewayStatus, setGatewayStatus] = useState('waking');
   const [showManualKey, setShowManualKey] = useState(false);
   const [customApiKey, setCustomApiKey] = useState('');
   const [showApiKeyValue, setShowApiKeyValue] = useState(false);
   const manualInputRef = useRef(null);
+  const authAbortRef = useRef(null);
 
   const isLight = theme === 'Light';
   const isAuthenticating = loadingTarget !== null;
 
+  useEffect(() => {
+    const controller = new AbortController();
+
+    prewarmGateway({
+      signal: controller.signal,
+      retryIntervalMs: COLD_START_RETRY_INTERVAL_MS,
+      maxWaitMs: COLD_START_MAX_WAIT_MS,
+      onWaking: () => {
+        if (!controller.signal.aborted) {
+          setGatewayStatus('waking');
+        }
+      },
+    }).then((result) => {
+      if (controller.signal.aborted) return;
+      setGatewayStatus(result.ok ? 'ready' : 'offline');
+    });
+
+    return () => {
+      controller.abort();
+      authAbortRef.current?.abort();
+    };
+  }, []);
+
   const authenticate = async (apiKey, targetId, profile = null) => {
+    authAbortRef.current?.abort();
+    const controller = new AbortController();
+    authAbortRef.current = controller;
+
     setError('');
+    setWakingNotice('');
     setLoadingTarget(targetId);
 
     try {
-      const result = await verifyWorkspaceApiKey(apiKey);
+      const result = await retryOnColdStart(
+        ({ signal }) => verifyWorkspaceApiKey(apiKey, { signal }),
+        {
+          signal: controller.signal,
+          retryIntervalMs: COLD_START_RETRY_INTERVAL_MS,
+          maxWaitMs: COLD_START_MAX_WAIT_MS,
+          onRetry: () => {
+            if (!controller.signal.aborted) {
+              setGatewayStatus('waking');
+              setWakingNotice('Waking up Veridex Gateway — signing you in automatically...');
+            }
+          },
+        },
+      );
+
+      setWakingNotice('');
+      setGatewayStatus('ready');
       persistAuthSession(result.apiKey, result.workspace);
       onAuthenticated({
         apiKey: result.apiKey,
@@ -518,10 +616,29 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
         profile,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : GATEWAY_UNREACHABLE_MESSAGE);
+      setWakingNotice('');
+      if (err?.name === 'AbortError') {
+        return;
+      }
+      if (err?.retryable) {
+        setGatewayStatus('offline');
+        setError(GATEWAY_UNREACHABLE_MESSAGE);
+      } else {
+        setError(err instanceof Error ? err.message : GATEWAY_UNREACHABLE_MESSAGE);
+      }
     } finally {
-      setLoadingTarget(null);
+      if (authAbortRef.current === controller) {
+        authAbortRef.current = null;
+        setLoadingTarget(null);
+      }
     }
+  };
+
+  const handleCancelWakeRetry = () => {
+    authAbortRef.current?.abort();
+    authAbortRef.current = null;
+    setWakingNotice('');
+    setLoadingTarget(null);
   };
 
   const handleProfileSignIn = (profile) => {
@@ -585,6 +702,35 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
             <h2>Sign in to Veridex</h2>
             <p>Select a workspace role for one-click sign-in, or authenticate with a custom API key.</p>
           </div>
+
+          {wakingNotice && !error && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`mb-5 flex items-center gap-2.5 rounded-xl border px-3.5 py-3 text-xs leading-relaxed ${
+                isLight
+                  ? 'border-amber-200 bg-amber-50/90 text-amber-900'
+                  : 'border-amber-400/25 bg-amber-500/[0.08] text-amber-100'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 shrink-0 rounded-full bg-amber-400 animate-pulse shadow-[0_0_8px_rgba(251,191,36,0.75)]"
+              />
+              <p className="m-0 min-w-0 flex-1 font-medium">{wakingNotice}</p>
+              <button
+                type="button"
+                onClick={handleCancelWakeRetry}
+                className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
+                  isLight
+                    ? 'text-amber-800 hover:bg-amber-100'
+                    : 'text-amber-200/80 hover:bg-amber-400/10 hover:text-amber-100'
+                }`}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
 
           {error && (
             <div
@@ -678,7 +824,11 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
                         isLight ? 'text-slate-500' : 'text-slate-400'
                       }`}
                     >
-                      {isLoading ? 'Verifying workspace access…' : profile.description}
+                      {isLoading
+                        ? wakingNotice
+                          ? 'Waiting for gateway wake-up…'
+                          : 'Verifying workspace access…'
+                        : profile.description}
                     </small>
                   </span>
 
@@ -776,23 +926,45 @@ function AuthenticationScreen({ Icon, onAuthenticated, theme = 'Dark' }) {
           </div>
 
           <div
-            className={`mt-5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-3 py-2 font-mono text-[10.5px] ${
+            role="status"
+            aria-live="polite"
+            className={`mt-5 flex items-center gap-2 rounded-lg border px-3 py-2 font-mono text-[10.5px] ${
               isLight
                 ? 'border-slate-200/80 bg-slate-50/80 text-slate-600'
                 : 'border-white/[0.07] bg-white/[0.02] text-slate-400'
             }`}
           >
-            <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#54d9aa] shadow-[0_0_8px_rgba(84,217,170,0.75)]"
-            />
-            <span className={isLight ? 'font-medium text-slate-700' : 'font-medium text-slate-200'}>
-              Verified via Gateway
-            </span>
-            <span className="opacity-50">·</span>
-            <span>GET /api/v1/workspaces</span>
-            <span className="opacity-50">·</span>
-            <span>X-API-Key</span>
+            {gatewayStatus === 'ready' ? (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#54d9aa] shadow-[0_0_8px_rgba(84,217,170,0.75)]"
+                />
+                <span className={isLight ? 'font-medium text-slate-700' : 'font-medium text-slate-200'}>
+                  Verified via Gateway · Ready
+                </span>
+              </>
+            ) : gatewayStatus === 'offline' ? (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-400/80"
+                />
+                <span className={isLight ? 'font-medium text-slate-700' : 'font-medium text-slate-300'}>
+                  Gateway unreachable · Retry on sign-in
+                </span>
+              </>
+            ) : (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400 animate-pulse shadow-[0_0_8px_rgba(251,191,36,0.75)]"
+                />
+                <span className={isLight ? 'font-medium text-slate-700' : 'font-medium text-slate-300'}>
+                  Waking up cloud gateway (cold start, ~30s)...
+                </span>
+              </>
+            )}
           </div>
         </div>
 

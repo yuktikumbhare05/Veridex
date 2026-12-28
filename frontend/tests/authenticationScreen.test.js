@@ -54,6 +54,9 @@ test('renders all three workspace role sign-in cards and collapses manual API ke
     assert.match(darkHtml, /aria-expanded="false"/);
     assert.doesNotMatch(darkHtml, /id="auth-api-key"/);
 
+    // Gateway status bar starts in waking state before mount pre-warm resolves
+    assert.match(darkHtml, /Waking up cloud gateway \(cold start, ~30s\)\.\.\./);
+
     // Light theme renders cleanly as well
     const lightHtml = renderToStaticMarkup(
       React.createElement(AuthenticationScreen, {
@@ -66,6 +69,82 @@ test('renders all three workspace role sign-in cards and collapses manual API ke
     assert.match(lightHtml, /Core Engineering — Reviewer/);
   } finally {
     await server.close();
+  }
+});
+
+test('prewarmGateway and retryOnColdStart handle cold starts and fail fast on 401/403', async () => {
+  const { prewarmGateway, retryOnColdStart } = await import('../src/services/apiClient.js');
+
+  const originalFetch = globalThis.fetch;
+  try {
+    let healthCalls = 0;
+    globalThis.fetch = async (url) => {
+      assert.match(String(url), /\/health$/);
+      healthCalls += 1;
+      if (healthCalls === 1) {
+        return new Response('Bad Gateway', { status: 502 });
+      }
+      return new Response(JSON.stringify({ status: 'ok', gateway: 'ok' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    let wakingSignals = 0;
+    const warmResult = await prewarmGateway({
+      retryIntervalMs: 10,
+      maxWaitMs: 500,
+      onWaking: () => {
+        wakingSignals += 1;
+      },
+    });
+    assert.equal(warmResult.ok, true);
+    assert.equal(healthCalls, 2);
+    assert.equal(wakingSignals, 1);
+
+    let attempts = 0;
+    let retries = 0;
+    const success = await retryOnColdStart(
+      async () => {
+        attempts += 1;
+        if (attempts < 3) {
+          const err = new Error('Gateway waking');
+          err.status = 503;
+          err.retryable = true;
+          throw err;
+        }
+        return 'ok';
+      },
+      {
+        retryIntervalMs: 10,
+        maxWaitMs: 500,
+        onRetry: () => {
+          retries += 1;
+        },
+      },
+    );
+    assert.equal(success, 'ok');
+    assert.equal(attempts, 3);
+    assert.equal(retries, 2);
+
+    let authAttempts = 0;
+    await assert.rejects(
+      () =>
+        retryOnColdStart(
+          async () => {
+            authAttempts += 1;
+            const err = new Error('Invalid or inactive API key.');
+            err.status = 401;
+            err.retryable = false;
+            throw err;
+          },
+          { retryIntervalMs: 10, maxWaitMs: 500 },
+        ),
+      /Invalid or inactive API key\./,
+    );
+    assert.equal(authAttempts, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 

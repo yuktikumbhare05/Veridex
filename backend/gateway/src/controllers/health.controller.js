@@ -6,6 +6,7 @@ import { workerClient } from '../services/workerClient.js';
  * Reports PostgreSQL, Worker, and LLM dependency health with zero secrets.
  */
 export async function getHealth(_req, res) {
+  workerClient.wakeWorker?.();
   let dbStatus = 'ok';
   let workerStatus = 'ok';
   let llmStatus = 'ok';
